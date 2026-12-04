@@ -157,16 +157,19 @@ public sealed class ArticleName
 
         var description = NonBlank(specific?.Description) ?? NonBlank(general?.Description);
         var required = specific?.Required ?? general?.Required;
-        var isNumeric = specific?.NumberRequired ?? general?.NumberRequired ?? false;
+        var kind = specific?.Kind ?? general?.Kind ?? VariableKind.Text;
         var units = specific?.Units is { Count: > 0 } own ? own : general?.Units ?? [];
+        var yesText = NonBlank(specific?.YesText) ?? NonBlank(general?.YesText);
 
         return new VariableSpec(
             placed.Name,
             // The Required column decides when it has a value; otherwise the format's [OPT. ...] notation does.
-            isOptional: required is { } mustFill ? !mustFill : placed.IsOptional,
+            // A Toggle is never "required": No is a valid answer and simply adds nothing.
+            isOptional: kind == VariableKind.Toggle || (required is { } mustFill ? !mustFill : placed.IsOptional),
             description,
-            isNumeric,
-            isNumeric ? units : []);
+            kind,
+            kind == VariableKind.Number ? units : [],
+            kind == VariableKind.Toggle ? yesText : null);
     }
 
     private static string? NonBlank(string? text)
@@ -245,34 +248,53 @@ public sealed record UnitOption(string Display, string Symbol)
     }
 }
 
+/// <summary>What kind of entry a variable takes. Set per variable with the Type column of the Variables sheet.</summary>
+public enum VariableKind
+{
+    /// <summary>Free text (the default).</summary>
+    Text,
+    /// <summary>A number the engineer types, usually with a unit chosen from a dropdown ("With Units").</summary>
+    Number,
+    /// <summary>A yes/no switch: Yes adds a fixed piece of text (such as "CUS") at the variable's place; No adds nothing.</summary>
+    Toggle,
+}
+
 /// <summary>
-/// How one variable of one format behaves, after the Variables sheet has been applied: whether it must be filled in,
-/// whether it takes a number (and in which units), and the help text shown under its entry box.
+/// How one variable of one format behaves, after the Variables sheet has been applied: its kind (text, number or
+/// toggle), whether it must be filled in, the units or Yes-text that go with it, and the help text shown under its entry box.
 /// </summary>
 public sealed class VariableSpec
 {
     private static readonly System.Text.RegularExpressions.Regex NumberPattern = new(@"^-?(\d+(\.\d+)?|\.\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    public VariableSpec(string name, bool isOptional, string? description = null, bool isNumeric = false, IReadOnlyList<UnitOption>? units = null)
+    public VariableSpec(string name, bool isOptional, string? description = null, VariableKind kind = VariableKind.Text, IReadOnlyList<UnitOption>? units = null, string? yesText = null)
     {
         Name = name;
         IsOptional = isOptional;
         Description = description;
-        IsNumeric = isNumeric;
+        Kind = kind;
         Units = units ?? [];
+        YesText = yesText ?? string.Empty;
     }
 
     public string Name { get; }
     public bool IsOptional { get; }
     public string? Description { get; }
+    public VariableKind Kind { get; }
 
     /// <summary>True when the engineer must enter a number (a decimal value) rather than free text.</summary>
-    public bool IsNumeric { get; }
+    public bool IsNumeric => Kind == VariableKind.Number;
 
-    /// <summary>The units offered next to a number; empty for a number with no unit, or for a text variable.</summary>
+    /// <summary>True for a yes/no switch.</summary>
+    public bool IsToggle => Kind == VariableKind.Toggle;
+
+    /// <summary>The units offered next to a number; empty for a number with no unit, or for any other kind.</summary>
     public IReadOnlyList<UnitOption> Units { get; }
 
     public bool HasUnits => Units.Count > 0;
+
+    /// <summary>For a toggle: the text added to the description when it is switched to Yes (for example "CUS").</summary>
+    public string YesText { get; }
 
     /// <summary>A plain decimal: digits with an optional leading minus and an optional decimal part (<c>1.500</c>, <c>.175</c>, <c>-20</c>; not <c>1.</c>, <c>1,5</c> or <c>1.5 in</c>).</summary>
     public static bool IsValidNumber(string text) => NumberPattern.IsMatch(text);
@@ -284,18 +306,20 @@ public sealed class VariableSpec
 /// <param name="Name">The variable's name as used inside the brackets of a format, without any OPT. prefix.</param>
 /// <param name="Description">Help text for the entry box.</param>
 /// <param name="Required">True = must be filled in, false = optional, null = follow the format's [OPT. ...] notation.</param>
-/// <param name="NumberRequired">True = the engineer must enter a number; null/false = free text.</param>
-/// <param name="Units">The units offered with a number, in order. Ignored unless <paramref name="NumberRequired"/> is true.</param>
+/// <param name="Kind">The Type column: Text, Number or Toggle. Null = not set (inherit, else Text).</param>
+/// <param name="Units">The units offered with a number, in order. Ignored unless the kind is Number.</param>
 /// <param name="Variant">Blank = applies to every variant; otherwise only the Articles row with this Variant label.</param>
 /// <param name="SourceRow">1-based row number on the Variables sheet, for messages.</param>
+/// <param name="YesText">For a Toggle: the text added to the description when it is Yes (the Text_If_Yes column).</param>
 public sealed record VariableDefinition(
     string Name,
     string? Description = null,
     bool? Required = null,
-    bool? NumberRequired = null,
+    VariableKind? Kind = null,
     IReadOnlyList<UnitOption>? Units = null,
     string Variant = "",
-    int SourceRow = 0);
+    int SourceRow = 0,
+    string? YesText = null);
 
 /// <summary>Everything read from the data workbook, plus anything suspicious found while reading it.</summary>
 public sealed class ArticleCatalog

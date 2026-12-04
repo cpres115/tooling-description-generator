@@ -35,6 +35,7 @@ internal sealed class GenerateView : Panel
     private TextBox _overrideBox = null!;
     private Label _formatLine = null!;
     private Label _countLabel = null!;
+    private Label _lengthWarning = null!;
     private Panel _formatPickerPanel = null!;
     private ComboBox _formatPicker = null!;
     private Panel _variablesHost = null!;
@@ -386,13 +387,28 @@ internal sealed class GenerateView : Panel
         };
 
         // Row 2: the format string (so the full structure is always visible) and a character count.
-        _formatLine = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.Small, ForeColor = Theme.TextSecondary, AutoEllipsis = true };
+        _formatLine = new EllipsisLabel { Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.TextSecondary };
         _countLabel = new Label { AutoSize = true, Font = Theme.SmallBold, ForeColor = Theme.TextSecondary, Anchor = AnchorStyles.Right };
-        var formatRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        _toolTip.SetToolTip(_countLabel, "The number of characters in Article_Name + a space + Art_Name_Compl.");
+        _toolTip.SetToolTip(_formatLine, "The format for this Article_Name. [OPT. X] marks an optional variable.");
+        _lengthWarning = new Label
+        {
+            AutoSize = true,
+            Font = Theme.SmallBold,
+            ForeColor = Theme.WarningText,
+            BackColor = Theme.WarningBackground,
+            Padding = new Padding(UiKit.Px(this, 8), UiKit.Px(this, 2), UiKit.Px(this, 8), UiKit.Px(this, 2)),
+            Margin = new Padding(0, 0, UiKit.Px(this, 14), 0),
+            Anchor = AnchorStyles.Right,
+            Visible = false,
+        };
+        var formatRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
         formatRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         formatRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        formatRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         formatRow.Controls.Add(_formatLine, 0, 0);
-        formatRow.Controls.Add(_countLabel, 1, 0);
+        formatRow.Controls.Add(_lengthWarning, 1, 0);
+        formatRow.Controls.Add(_countLabel, 2, 0);
 
         layout.Controls.Add(UiKit.CreateFieldLabel("ARTICLE_NAME"), 0, 0);
         layout.Controls.Add(identityRow, 1, 0);
@@ -652,7 +668,7 @@ internal sealed class GenerateView : Panel
         };
         var tag = new Label
         {
-            Text = (variable.IsOptional ? "Optional" : "Required") + (variable.IsNumeric ? " - number" : string.Empty),
+            Text = variable.IsToggle ? "Yes / No" : (variable.IsOptional ? "Optional" : "Required") + (variable.IsNumeric ? " - number" : string.Empty),
             Dock = DockStyle.Right,
             AutoSize = false,
             Width = UiKit.Px(this, variable.IsNumeric ? 150 : 80),
@@ -682,12 +698,27 @@ internal sealed class GenerateView : Panel
         }
         RefreshNote();
 
+        // A Yes/No variable is a toggle button instead of a box (Dock=Top stacks in reverse add order: note, entry, header).
+        if (variable.IsToggle)
+        {
+            row.Controls.Add(note);
+            row.Controls.Add(CreateToggleEntry(variable));
+            row.Controls.Add(header);
+            return row;
+        }
+
         var box = UiKit.CreateBorderlessTextBox();
         box.Text = _draft.GetValue(variable.Name);
         box.TextChanged += (_, _) =>
         {
             if (_suppressEvents || _draft is null)
                 return;
+
+            // Everything is typed in capitals.
+            var upper = TextCasing.ToUpper(box.Text);
+            if (upper != box.Text)
+                ReplaceTextKeepingCaret(box, upper);
+
             _draft.SetValue(variable.Name, box.Text);
             RefreshNote();
             UpdatePreview();
@@ -760,6 +791,62 @@ internal sealed class GenerateView : Panel
         row.Controls.Add(entry);
         row.Controls.Add(header);
         return row;
+    }
+
+    /// <summary>
+    /// A toggle variable's entry: one button that flips between "No" and "Yes - adds CUS". Space (or a click) flips it,
+    /// Enter moves on like in the entry boxes.
+    /// </summary>
+    private Control CreateToggleEntry(VariableSpec variable)
+    {
+        var yesLabel = variable.YesText.Length > 0 ? $"Yes - adds {TextCasing.ToUpper(variable.YesText)}" : "Yes";
+        var toggle = new CheckBox
+        {
+            Appearance = Appearance.Button,
+            FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = Theme.BaseBold,
+            Cursor = Cursors.Hand,
+            Dock = DockStyle.Left,
+            Width = UiKit.Px(this, 270),
+            UseVisualStyleBackColor = false,
+            Checked = _draft!.GetToggle(variable.Name),
+            TabIndex = 0,
+        };
+        toggle.FlatAppearance.BorderSize = 2;
+        toggle.FlatAppearance.BorderColor = Theme.Navy;
+        toggle.FlatAppearance.MouseOverBackColor = Theme.NavyTint;
+        toggle.FlatAppearance.CheckedBackColor = Theme.Navy;
+
+        void ShowState()
+        {
+            toggle.Text = toggle.Checked ? yesLabel : "No";
+            toggle.BackColor = toggle.Checked ? Theme.Navy : Theme.CardBackground;
+            toggle.ForeColor = toggle.Checked ? Color.White : Theme.Navy;
+            toggle.FlatAppearance.MouseOverBackColor = toggle.Checked ? Theme.NavyDark : Theme.NavyTint;
+        }
+        ShowState();
+
+        toggle.CheckedChanged += (_, _) =>
+        {
+            ShowState();
+            if (_suppressEvents || _draft is null)
+                return;
+            _draft.SetToggle(variable.Name, toggle.Checked);
+            UpdatePreview();
+        };
+        toggle.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter)
+                return;
+            e.SuppressKeyPress = true;
+            FocusNextInput(toggle);
+        };
+        _variableInputs.Add(toggle);
+
+        var holder = new Panel { Dock = DockStyle.Top, Height = UiKit.Px(this, 40) };
+        holder.Controls.Add(toggle);
+        return holder;
     }
 
     /// <summary>
@@ -918,20 +1005,24 @@ internal sealed class GenerateView : Panel
         _previewBox.Visible = !overriding;
         _overrideBox.Visible = overriding;
 
-        int length;
         if (overriding)
         {
-            length = DescriptionTemplate.Clean(_draft.OverrideText).Length;
             _formatLine.Text = "Override Text is on: type the description directly above. The entry boxes are switched off.";
         }
         else
         {
-            var spans = _draft.Render();
-            RenderPreview(spans);
-            length = DescriptionTemplate.Clean(DescriptionTemplate.Flatten(spans.Where(s => s.Kind is not (SpanKind.Missing or SpanKind.Invalid)))).Length;
+            RenderPreview(_draft.Render());
             _formatLine.Text = _draft.Format?.DisplayFormat ?? string.Empty;
         }
-        _countLabel.Text = length == 1 ? "1 character" : $"{length} characters";
+
+        // The count is for the whole string - Article_Name + a space + the description - and is flagged when it gets long.
+        var length = _draft.FullStringLength;
+        var tooLong = _draft.FullStringIsTooLong;
+        _countLabel.Text = "Full string: " + (length == 1 ? "1 character" : $"{length} characters");
+        _countLabel.ForeColor = tooLong ? Theme.BrandRed : Theme.TextSecondary;
+        _lengthWarning.Text = $"Over {DescriptionDraft.FullStringWarningLength} characters";
+        _toolTip.SetToolTip(_lengthWarning, $"The full string (Article_Name + a space + Art_Name_Compl) is over {DescriptionDraft.FullStringWarningLength} characters.");
+        _lengthWarning.Visible = tooLong;
         _previewField.Invalidate();
 
         // Once saved, Save and Copy stays off (and the green banner stays up) until something actually changes.
@@ -1021,7 +1112,29 @@ internal sealed class GenerateView : Panel
             return;
 
         _draft.OverrideText = _overrideBox.Text;
+
+        // The draft capitalizes what was just typed or pasted (but leaves units the app inserted alone); show that in the box.
+        if (_overrideBox.Text != _draft.OverrideText)
+            ReplaceTextKeepingCaret(_overrideBox, _draft.OverrideText);
         UpdatePreview();
+    }
+
+    /// <summary>Changes a text box's text without disturbing the caret or triggering the change handlers again.</summary>
+    private void ReplaceTextKeepingCaret(TextBox box, string text)
+    {
+        var caret = Math.Min(box.SelectionStart, text.Length);
+        var wasSuppressed = _suppressEvents;
+        _suppressEvents = true;
+        try
+        {
+            box.Text = text;
+        }
+        finally
+        {
+            _suppressEvents = wasSuppressed;
+        }
+        box.SelectionStart = caret;
+        box.SelectionLength = 0;
     }
 
     // ---- Back / Save and Copy -------------------------------------------------------------------------------

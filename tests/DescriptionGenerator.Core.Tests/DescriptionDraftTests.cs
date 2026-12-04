@@ -37,7 +37,7 @@ public sealed class DescriptionDraftTests
         Assert.Equal("LINEAR PNEUMATIC", draft.FinalText);
 
         draft.SetValue("MISC", "16 x 50 mm");
-        Assert.Equal("LINEAR PNEUMATIC 16 x 50 mm", draft.FinalText);
+        Assert.Equal("LINEAR PNEUMATIC 16 X 50 MM", draft.FinalText);
     }
 
     [Fact]
@@ -104,8 +104,8 @@ public sealed class DescriptionDraftTests
 
         draft.SelectFormat(article.Formats[1]);
 
-        Assert.Equal("5 mm", draft.GetValue("size"));
-        Assert.Equal("5 mm [B]", draft.PreviewText);
+        Assert.Equal("5 mm", draft.GetValue("size"));   // what was typed is remembered as typed
+        Assert.Equal("5 MM [B]", draft.PreviewText);    // the description itself is in capitals
     }
 
     [Fact]

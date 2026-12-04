@@ -9,6 +9,14 @@ public sealed class DescriptionDraft
 {
     private readonly Dictionary<string, string> _values = new();
     private readonly Dictionary<string, UnitOption> _units = new();
+    private readonly HashSet<string> _toggledOn = new();
+    private string _overrideText = string.Empty;
+
+    /// <summary>
+    /// A description is flagged once the Article_Name, a space and the Art_Name_Compl add up to more than this many characters
+    /// (the combined string is what has to stay short).
+    /// </summary>
+    public const int FullStringWarningLength = 40;
 
     public DescriptionDraft(ArticleName article)
     {
@@ -37,8 +45,15 @@ public sealed class DescriptionDraft
 
     public bool IsOverride { get; private set; }
 
-    /// <summary>The custom text typed while Override Text is on. Kept if the engineer toggles it off and on again.</summary>
-    public string OverrideText { get; set; } = string.Empty;
+    /// <summary>
+    /// The custom text typed while Override Text is on. Kept if the engineer toggles it off and on again. Whatever is newly
+    /// typed or pasted is turned into capitals; text that was already there (such as the units the app inserted) is left alone.
+    /// </summary>
+    public string OverrideText
+    {
+        get => _overrideText;
+        set => _overrideText = TextCasing.UppercaseInserted(_overrideText, value);
+    }
 
     private DescriptionTemplate? Template => Format?.EffectiveTemplate;
 
@@ -59,6 +74,18 @@ public sealed class DescriptionDraft
     public string GetValue(string variableName)
         => _values.TryGetValue(DescriptionTemplate.KeyOf(variableName), out var value) ? value : string.Empty;
 
+    /// <summary>Switches a Toggle variable on or off (kept when switching variants, like typed values).</summary>
+    public void SetToggle(string variableName, bool on)
+    {
+        var key = DescriptionTemplate.KeyOf(variableName);
+        if (on)
+            _toggledOn.Add(key);
+        else
+            _toggledOn.Remove(key);
+    }
+
+    public bool GetToggle(string variableName) => _toggledOn.Contains(DescriptionTemplate.KeyOf(variableName));
+
     /// <summary>Remembers the unit chosen for a number variable (like typed values, kept when switching variants).</summary>
     public void SetUnit(string variableName, UnitOption unit)
         => _units[DescriptionTemplate.KeyOf(variableName)] = unit;
@@ -74,13 +101,17 @@ public sealed class DescriptionDraft
     }
 
     /// <summary>
-    /// What one variable contributes to the description right now. A text variable contributes what was typed. A number
-    /// variable contributes the number joined to its unit ("1.500 in"), or - if what was typed is not a plain number -
-    /// the typed text flagged as invalid.
+    /// What one variable contributes to the description right now, in capitals. A text variable contributes what was typed. A
+    /// number variable contributes the number joined to its unit ("1.500 in" - the unit is inserted by the app, so it keeps
+    /// its own case), or - if what was typed is not a plain number - the typed text flagged as invalid. A toggle contributes
+    /// its Text_If_Yes when it is on, and nothing when it is off.
     /// </summary>
     public VariableInput GetInput(VariableSpec variable)
     {
-        var typed = DescriptionTemplate.Clean(GetValue(variable.Name));
+        if (variable.IsToggle)
+            return new VariableInput(GetToggle(variable.Name) ? TextCasing.ToUpper(DescriptionTemplate.Clean(variable.YesText)) : string.Empty, IsOptional: true);
+
+        var typed = TextCasing.ToUpper(DescriptionTemplate.Clean(GetValue(variable.Name)));
         if (!variable.IsNumeric || typed.Length == 0)
             return new VariableInput(typed, variable.IsOptional);
 
@@ -118,12 +149,15 @@ public sealed class DescriptionDraft
         IsOverride = on;
         if (on && OverrideText.Length == 0)
             // Drop the [NAME] placeholders, then tidy the gaps they leave behind.
-            OverrideText = DescriptionTemplate.Clean(DescriptionTemplate.Flatten(Render().Where(s => s.Kind is SpanKind.Text or SpanKind.Value)));
+            _overrideText = DescriptionTemplate.Clean(DescriptionTemplate.Flatten(Render().Where(s => s.Kind is SpanKind.Text or SpanKind.Value)));
     }
 
     /// <summary>The preview: variable values substituted in, unfilled required variables shown as [NAME], entries that need fixing flagged.</summary>
     public IReadOnlyList<DescriptionSpan> Render()
-        => Template?.RenderEntries(InputFor) ?? [];
+        => (Template?.RenderEntries(InputFor) ?? [])
+            // Fixed text from the format is capitals too. Values already are (see GetInput), and a number's unit is left as inserted.
+            .Select(span => span.Kind == SpanKind.Text ? span with { Text = TextCasing.ToUpper(span.Text) } : span)
+            .ToList();
 
     /// <summary>The text the preview box should show right now, in either mode.</summary>
     public string PreviewText => IsOverride ? DescriptionTemplate.Clean(OverrideText) : DescriptionTemplate.Flatten(Render());
@@ -141,7 +175,7 @@ public sealed class DescriptionDraft
 
     /// <summary>True when the engineer has typed anything (used to confirm before discarding work).</summary>
     public bool HasInput
-        => _values.Values.Any(v => DescriptionTemplate.Clean(v).Length > 0) || DescriptionTemplate.Clean(OverrideText).Length > 0;
+        => _values.Values.Any(v => DescriptionTemplate.Clean(v).Length > 0) || _toggledOn.Count > 0 || DescriptionTemplate.Clean(OverrideText).Length > 0;
 
     /// <summary>The finished Art_Name_Compl text, ready to copy and save.</summary>
     public string FinalText
@@ -153,6 +187,30 @@ public sealed class DescriptionDraft
             return PreviewText;
         }
     }
+
+    /// <summary>
+    /// The Art_Name_Compl as far as it is built, for counting: placeholders for variables not yet filled in and entries that
+    /// still need fixing are left out, so the count only reflects text that will really be in the description.
+    /// </summary>
+    private string BuiltText
+        => IsOverride
+            ? DescriptionTemplate.Clean(OverrideText)
+            : DescriptionTemplate.Clean(DescriptionTemplate.Flatten(Render().Where(s => s.Kind is not (SpanKind.Missing or SpanKind.Invalid))));
+
+    /// <summary>
+    /// The number of characters in Article_Name + " " + Art_Name_Compl (just the Article_Name until the description has any text).
+    /// </summary>
+    public int FullStringLength
+    {
+        get
+        {
+            var built = BuiltText;
+            return built.Length == 0 ? Article.Name.Length : Article.Name.Length + 1 + built.Length;
+        }
+    }
+
+    /// <summary>True when <see cref="FullStringLength"/> is more than <see cref="FullStringWarningLength"/>.</summary>
+    public bool FullStringIsTooLong => FullStringLength > FullStringWarningLength;
 
     /// <summary>The variant label to record in history (blank when the Article_Name has one format, or when overriding).</summary>
     public string VariantLabel => IsOverride ? string.Empty : Format?.VariantLabel ?? string.Empty;

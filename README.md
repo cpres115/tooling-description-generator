@@ -105,13 +105,37 @@ inside the file itself.
 | `Article_Name` | Must match the Articles sheet. |
 | `Variable` | The name as written inside the brackets of the format. Case is ignored. |
 | `Required` | A **Yes / No dropdown - the on/off switch for "required".** Yes = the engineer must fill it in before the description can be saved. No = optional: blank is dropped from the description. Change it any time. Left blank, the format's old `[OPT. X]` shorthand decides (see **Format notation**). |
-| `Number_Required` | **Yes** = the engineer must enter a number (digits and an optional decimal point, such as `1.500` or `.175`; no letters, no unit). **No** or blank = free text. |
-| `Units` | Only used when `Number_Required` is Yes. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number with no unit. |
+| `Type` | What kind of entry the variable is - a dropdown with three choices (see **Variable types** below): **Text** (a free-text box; also what a blank cell means), **Number** (a number box with a unit dropdown), or **Toggle** (a Yes / No button that adds a fixed word when it is Yes). |
+| `Units` | Only used when `Type` is Number. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number with no unit. |
+| `Text_If_Yes` | Only used when `Type` is Toggle. The text added to the description when the engineer switches the toggle to Yes - for example `CUS`. Every toggle has its own, so a future toggle can add a different word. |
 | `Description` | Help text shown under that variable's entry box. |
 | `Variant` | Optional, rarely needed. Blank = the row applies to every variant. To make one variant differ, add a second row for the same variable with that variant's label (exactly as on the Articles sheet) and fill in only the cells that differ; blank cells are inherited from the general row. The shipped example: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required for STANDARD and MODIFIED but optional for CUSTOM. |
 
 Columns can be in any order and extra columns of your own are ignored; the app
-finds them by header name.
+finds them by header name. (A workbook from an earlier version that still has a
+`Number_Required` column keeps working: Yes there means `Number` when `Type` is
+blank. `Type`, when filled in, always wins.)
+
+### Variable types
+
+Set the `Type` cell of a Variables row to one of these:
+
+| Type | What the engineer sees | What goes into the description |
+| --- | --- | --- |
+| `Text` (or blank) | A text box. | What was typed. |
+| `Number` | A number box (plain digits and an optional decimal point: `1.500`, `.175`) with a unit dropdown from `Units`. | The number, a space and the unit, e.g. `1.500 in`. |
+| `Toggle` | A flat Yes / No button, **No** by default (Space or a click switches it, and Enter moves on to the next box; when on it reads "Yes - adds CUS"). | Nothing for No; the `Text_If_Yes` text for Yes, in the position where `[NAME]` sits in the format. |
+
+A **Toggle** is always optional - it needs no answer, because No is a complete
+answer - so its `Required` cell is ignored (the Data check says so if it is Yes).
+In the shipped workbook the nine `CUSTOM` variables (`ADAPTOR`, `BASE`, `BRACKET`,
+`CLAMP`, `COVER`, `ENCLOSURE`, `FRAME`, `PLATE`, `SHAFT`) are toggles with
+`Text_If_Yes` = `CUS`, so switching them to Yes puts `CUS` into the description.
+To make another yes/no variable, set its `Type` to `Toggle` and type the text it
+should add in `Text_If_Yes` (the Data check warns if that cell is blank, because
+Yes would then add nothing). `Units` on a non-Number row and `Text_If_Yes` on a
+non-Toggle row are ignored and flagged by the Data check, as is an unrecognized
+`Type` (treated as Text).
 
 ### Format notation
 
@@ -135,8 +159,8 @@ The app builds the entry boxes from **both** sheets, so a variable is never
 silently lost:
 
 - **Add:** put `[NAME]` in the `Description_Format` where it should appear, and
-  add a `NAME` row on the Variables sheet (set `Required`, and the number/units
-  columns if it is a measurement).
+  add a `NAME` row on the Variables sheet (set `Required` and `Type`, plus `Units`
+  for a Number or `Text_If_Yes` for a Toggle).
 - **Remove:** delete `[NAME]` from the format and delete its Variables row.
 - A Variables row that **no format places** is still offered, as an optional box
   at the **end** of the description (set `Required` to make it required), and the
@@ -159,7 +183,8 @@ differences described above.
 
 1. Add or edit its row on the **Articles** sheet.
 2. Add one **Variables** row for each `[variable]` in its format and set
-   `Required` (plus `Number_Required` / `Units` for measurements).
+   `Required` and `Type` (plus `Units` for a Number, or `Text_If_Yes` for a
+   Toggle).
 3. Set **Enabled**.
 4. Save.
 
@@ -186,13 +211,35 @@ are marked **Override = Yes** in History.
 
 ### Numbers and units
 
-A variable with `Number_Required` = Yes shows a number box and, if `Units` is
+A variable whose `Type` is Number shows a number box and, if `Units` is
 filled in, a unit dropdown beside it. The description gets the number joined to
 the chosen unit (`1.500 in`, `10 mm`). Anything that is not a plain number is
 shown in red, with a note under the box, and keeps Save and Copy off until it is
 fixed. Only the single-measurement variables were set up this way in the shipped
 workbook (see **About the shipped list**); compound ones such as `L x W x H` or
 `CABLE RANGE` stay free text.
+
+### Capital letters and length
+
+- **Everything is written in capitals**, whatever the engineer types: text boxes
+  turn what is typed into capitals as it goes, the fixed words of the format and a
+  toggle's `Text_If_Yes` are capitalized, and the preview, the clipboard and the
+  History all get the capitalized text. The one exception is the **unit the app
+  adds itself** after a Number, which keeps the case written in the `Units` column
+  (`1.500 in`, `10 mm`). Two consequences to be aware of: a unit typed by hand
+  into a free-text variable becomes a capital too (`300 X 200 MM`), and the Greek
+  letter `µ` is left as it is rather than being turned into `Μ`. In **Override
+  Text**, units that were seeded from the entry boxes stay as they were, and
+  anything the engineer types or pastes there is capitalized.
+- **Length counter.** Beside the format line the app shows
+  `Full string: N characters`, where the string is the **Article_Name + one space +
+  the Art_Name_Compl as built so far** (blank optional variables, unfilled
+  placeholders and anything marked invalid are not counted; with nothing built yet
+  it is just the length of the Article_Name). When the full string is **more than
+  40 characters** the count turns red and a small red **Over 40 characters** note
+  appears next to it (hover it for the explanation). It is a warning only - it
+  does not block saving. The 40 is a constant in the code
+  (`DescriptionDraft.FullStringWarningLength`), not a setting in the workbook.
 
 ### Examples and saved history
 
@@ -263,7 +310,8 @@ dotnet test tests/DescriptionGenerator.Core.Tests/DescriptionGenerator.Core.Test
 
 ```
 src/DescriptionGenerator.Core/   Class library, no UI dependency: reading the xlsx,
-                                  parsing formats, building descriptions, SQLite history
+                                  parsing formats, building descriptions (incl. the
+                                  capitals rule), SQLite history
 src/DescriptionGenerator.App/    WinForms UI (MainForm, GenerateView, HistoryView,
                                   ArticlesView, Theme, UiKit)
 tests/DescriptionGenerator.Core.Tests/  xUnit tests, including one that loads the real
@@ -287,15 +335,15 @@ cannot map to a description. Wording from the original list was carried over
 as-is, so the points below are still in the file for you to decide on.
 
 The Variables sheet's newer columns were filled in during conversion, and are
-yours to change (all are plain cells; `Required` and `Number_Required` are
-Yes/No dropdowns):
+yours to change (all are plain cells; `Required` is a Yes/No dropdown and `Type`
+a Text/Number/Toggle dropdown):
 
 - **`Required`** - set from the original `[OPT. ...]` marks, which were then
   removed from the formats. Every variable has an explicit Yes or No. One
   per-variant difference exists: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required
   for STANDARD and MODIFIED but optional for CUSTOM (a second row with `Variant`
   = `CLASS: CUSTOM (CUS)`).
-- **`Number_Required` + `Units`** - set to Yes with `Inch (in); Millimeter (mm)`
+- **`Type` = Number + `Units`** - `Number` with `Inch (in); Millimeter (mm)`
   for the **eight single-measurement variables**: `BEARING` OD and ID,
   `COIL MANDREL TOOL` MANDREL DIAMETER, and (all currently Disabled) `GAUGE` SIZE,
   `RAIL` LENGTH, `SHAFT` DIAMETER and LENGTH, `THREADED INSERT` LENGTH.
@@ -303,9 +351,15 @@ Yes/No dropdowns):
   number plus a unit cannot express them: `L x W x H`, `DIMENSIONS` (which can be
   `Ø2.0 in` or `300 x 200 mm`), `CABLE RANGE`, `CLAMP` SIZE, `WIRE RANGE/DIE WIDTH`,
   `SHUTOFF DIAMETER` (which can be `.175 in x2`), and so on. If you want any of
-  them as number + unit, it is a one-cell change (`Number_Required` = Yes and a
+  them as number + unit, it is a two-cell change (`Type` = Number and a
   `Units` list) - but a compound value will then be rejected, so check the
   examples first.
+- **`Type` = Toggle + `Text_If_Yes`** - the nine `CUSTOM` variables, each adding
+  `CUS`. Every other variable is `Text`.
+- **Examples text was left as written.** The `Examples` cells on the Articles sheet
+  (and the example lines in the source list) still contain lowercase text such as
+  `8.15 mm` or `300 x 200 mm`. The app shows them as written; descriptions it
+  generates are in capitals.
 
 ### Things worth reviewing in the source list
 
@@ -338,15 +392,17 @@ has **not** been run on real Windows. What was done instead:
 
 - The app compiles with zero warnings/errors against the real WinForms reference
   assemblies.
-- The Core library has an xUnit suite (201 tests, all passing) covering the format
+- The Core library has an xUnit suite (248 tests, all passing) covering the format
   parser and renderer, the data-file loader and its Data check, the draft state
   (required/optional/variants/override, the Required toggle, number and unit
-  entry), the variable-sync rules (adding or removing a variable on either sheet),
-  engineer-file
-  handling, the history database and its saved-examples query, and tests that load
-  the real shipped workbook and check that it is clean, that its Required and
-  number/unit settings are as intended, and that a set of example descriptions
-  from the original sheet render exactly.
+  entry, the Yes/No toggles and their `Text_If_Yes`, the capitals rule and its
+  unit exception, the full-string length and the over-40 warning), the
+  variable-sync rules (adding or removing a variable on either sheet),
+  engineer-file handling, the history database and its saved-examples query, and
+  tests that load the real shipped workbook and check that it is clean, that its
+  Required, Type and units settings are as intended (every `CUSTOM` is a toggle
+  that adds `CUS`), and that a set of example descriptions from the original
+  sheet render exactly, in capitals.
 - The published `dist/win-x64` build was run under Wine (a Windows compatibility
   layer, not genuine Windows) with a virtual display, and driven end to end with
   scripted mouse/keyboard input while screenshotting each step: dropdowns, the
@@ -377,6 +433,24 @@ has **not** been run on real Windows. What was done instead:
   description (with the Data check pointing at it). Two real problems showed up
   and were fixed: a wrapped example line being cut off, and choosing a format with
   the arrow keys sending the Enter that closes the list into the first entry box.
+- The third round of changes - variable types, capitals and the full-string count -
+  was checked under Wine too, in a narrower way than the earlier rounds. On
+  `ADAPTOR` (format `[TYPE] [INTERFACE A] TO [INTERFACE B] [OPT. CUSTOM]
+  [OPT. MISC]`) the `CUSTOM` row showed a Yes / No button; switching it on (with
+  Space and with the mouse) put `CUS` into the preview, and Enter on the button
+  moved focus on to MISC. Lowercase typed into the entry boxes appeared as
+  capitals. The count read `Full string: 28 characters` for
+  `ADAPTOR THREAD M8 TO 1/4 CUS` and 30 after typing one more word into MISC. On
+  `BEARING`, with Override Text on, a 46-character full string showed the red
+  "Over 40 characters" note; the units seeded from the entry boxes stayed
+  lowercase while text typed afterwards became capitals, and saving put
+  `BALL 1.5 in 10 in SEALED, M8` on the clipboard and in the History database
+  (read back with an independent SQLite tool) with `IsOverride = 1`. A layout
+  problem the note caused (the format line wrapping onto two lines) was fixed by
+  letting that line end in an ellipsis instead. Not exercised by hand under
+  Wine: a toggle's text reaching the clipboard (it is covered by the unit tests),
+  choosing a unit other than the first, and the over-40 note clearing again as the
+  text is shortened.
 - Not verified: behaviour on real Windows (fonts, High-DPI scaling, the system
   clipboard), opening the generated `.xlsx` in real Microsoft Excel (it was
   written with openpyxl and read back with ExcelDataReader, not opened in Excel).

@@ -356,7 +356,7 @@ public sealed class VariableSettingsTests : TempFileTest
         var spec = draft.Variables.Single(v => v.Name == "OD");
         Assert.False(draft.CanSave);
         Assert.NotNull(draft.GetProblem(spec));
-        Assert.Contains(draft.Render(), s => s.Kind == SpanKind.Invalid && s.Text == typed.Trim());
+        Assert.Contains(draft.Render(), s => s.Kind == SpanKind.Invalid && s.Text == typed.Trim().ToUpperInvariant());
     }
 
     [Fact]
@@ -417,7 +417,7 @@ public sealed class VariableSettingsTests : TempFileTest
     }
 
     [Fact]
-    public void UnitsWithoutNumberRequired_AreIgnoredAndFlagged()
+    public void UnitsOnAVariableThatIsNotANumber_AreIgnoredAndFlagged()
     {
         var catalog = Load(
             [ArticleHeader, ["X", "Enabled", null, "[A]", null, null]],
@@ -426,7 +426,7 @@ public sealed class VariableSettingsTests : TempFileTest
         var spec = catalog.Articles[0].Formats[0].Variables[0];
         Assert.False(spec.IsNumeric);
         Assert.Empty(spec.Units);
-        Assert.Contains(catalog.Issues, i => i.Contains("Variables row 2") && i.Contains("Number_Required"));
+        Assert.Contains(catalog.Issues, i => i.Contains("Variables row 2") && i.Contains("Units") && i.Contains("Type is not Number"));
     }
 
     [Fact]

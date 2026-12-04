@@ -85,7 +85,9 @@ public sealed class ShippedDataTests
     }
 
     // The examples below are copied from the original Excel list (column E, "ARTICLE_NAME + ART_NAME_COMPL").
-    // Each row fills in the variables an engineer would type and expects exactly the example's text.
+    // Each row fills in the variables an engineer would type and expects the example's text - now in capitals (the app
+    // forces upper case), except a unit the app inserts itself after a number, which keeps its own case ("0.375 in").
+    // A number variable is entered as the number plus a chosen unit, and a toggle (CUSTOM) is switched on instead of typing "CUS".
     public static TheoryData<string, string?, string, string[]> OriginalExamples => new()
     {
         { "ACTUATOR", null, "ACTUATOR LINEAR PNEUMATIC 16 x 50 mm", ["TYPE=LINEAR", "DRIVE=PNEUMATIC", "MISC=16 x 50 mm"] },
@@ -128,27 +130,37 @@ public sealed class ShippedDataTests
         if (variant is not null)
             draft.SelectFormat(article.EnabledFormats.Single(f => f.VariantLabel == variant));
 
+        var expected = expectedFullExample.ToUpperInvariant();
         foreach (var entry in entries)
         {
             var split = entry.IndexOf('=');
             var name = entry[..split];
             var value = entry[(split + 1)..];
 
-            // A number variable takes the number only; its unit is picked from the dropdown. The examples are written
-            // the way the finished description reads ("2 mm"), so split that back into number + unit.
             var spec = draft.Variables.Single(v => v.Name == name);
+            if (spec.IsToggle)
+            {
+                // The example text is what the toggle writes when it is Yes.
+                Assert.Equal(spec.YesText, value);
+                draft.SetToggle(name, true);
+                continue;
+            }
             if (spec.IsNumeric)
             {
+                // A number variable takes the number only; its unit is picked from the dropdown. The examples are written
+                // the way the finished description reads ("2 mm"), so split that back into number + unit.
                 var space = value.IndexOf(' ');
                 var symbol = value[(space + 1)..];
                 draft.SetUnit(name, spec.Units.Single(u => u.Symbol == symbol));
+                // The unit is inserted by the app, so it is the one part that stays as written (not in capitals).
+                expected = expected.Replace(value.ToUpperInvariant(), value);
                 value = value[..space];
             }
             draft.SetValue(name, value);
         }
 
         Assert.True(draft.CanSave, $"{articleName}: not complete - preview is \"{draft.PreviewText}\"");
-        Assert.Equal(expectedFullExample, $"{articleName} {draft.FinalText}");
+        Assert.Equal(expected, $"{articleName} {draft.FinalText}");
     }
 
     [Fact]
@@ -179,7 +191,7 @@ public sealed class ShippedDataTests
         };
 
         var numeric = Catalog.Value.Articles
-            .SelectMany(a => a.Definitions.Where(d => d.NumberRequired == true).Select(d => (a.Name, d.Name)))
+            .SelectMany(a => a.Definitions.Where(d => d.Kind == VariableKind.Number).Select(d => (a.Name, d.Name)))
             .OrderBy(x => x.Item1).ThenBy(x => x.Item2)
             .ToList();
         Assert.Equal(expected.OrderBy(x => x.Item1).ThenBy(x => x.Item2), numeric);
@@ -222,6 +234,54 @@ public sealed class ShippedDataTests
         Assert.False(IsOptional("CLASS: STANDARD (STD)"));
         Assert.False(IsOptional("CLASS: MODIFIED (MOD)"));
         Assert.True(IsOptional("CLASS: CUSTOM (CUS)"));
+    }
+
+    [Fact]
+    public void EveryCustomVariable_IsAYesNoToggle_ThatAddsCUS()
+    {
+        var withCustom = Catalog.Value.Articles.Where(a => a.Definitions.Any(d => d.Name == "CUSTOM")).ToList();
+        Assert.Equal(9, withCustom.Count);
+
+        foreach (var article in withCustom)
+        {
+            var definition = article.Definitions.Single(d => d.Name == "CUSTOM");
+            Assert.Equal(VariableKind.Toggle, definition.Kind);
+            Assert.Equal("CUS", definition.YesText);
+        }
+    }
+
+    [Fact]
+    public void ACustomToggle_WritesCUSWhereTheVariableSits_OnlyWhenSwitchedOn()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BRACKET");
+        var draft = new DescriptionDraft(article);
+        draft.SelectFormat(article.EnabledFormats[0]);
+        draft.SetValue("TYPE", "sensor");
+        draft.SetValue("BUILD TYPE", "3dp");
+
+        Assert.True(draft.CanSave); // a toggle left at No does not block saving
+        Assert.Equal("SENSOR 3DP", draft.FinalText);
+
+        draft.SetToggle("CUSTOM", true);
+        Assert.Equal("SENSOR CUS 3DP", draft.FinalText);
+
+        draft.SetToggle("CUSTOM", false);
+        Assert.Equal("SENSOR 3DP", draft.FinalText);
+    }
+
+    [Fact]
+    public void ADescriptionIsAlwaysInCapitals_ExceptTheUnitTheAppInserts()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var draft = new DescriptionDraft(article);
+        draft.SelectFormat(article.EnabledFormats[0]);
+        draft.SetValue("TYPE", "ball, sealed");
+        draft.SetValue("OD", "1.500");
+        draft.SetValue("ID", "10");
+        draft.SetUnit("ID", draft.Variables.Single(v => v.Name == "ID").Units.Single(u => u.Symbol == "mm"));
+        draft.SetValue("MISC", "ok");
+
+        Assert.Equal("BALL, SEALED 1.500 in 10 mm OK", draft.FinalText);
     }
 
     [Fact]

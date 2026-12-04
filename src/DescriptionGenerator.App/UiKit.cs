@@ -104,6 +104,29 @@ internal sealed class ExampleBlock : Control
     }
 }
 
+/// <summary>A single-line label that cuts its text off with "..." when it does not fit, instead of wrapping onto a second line.</summary>
+internal sealed class EllipsisLabel : Label
+{
+    private const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+    public EllipsisLabel()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(BackColor);
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, Flags);
+    }
+}
+
 /// <summary>Shared, brand-styled building blocks used by every view (same look as the Tooling Part Number Generator).</summary>
 internal static class UiKit
 {

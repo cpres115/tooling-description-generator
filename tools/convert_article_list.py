@@ -6,10 +6,11 @@ The original sheet is laid out for people (merged cells, a section-header row in
 the data, multi-line format cells). This script flattens it into the clean three-sheet workbook
 the Part Description Generator reads (README / Articles / Variables).
 
-The Variables sheet carries, per variable: Required (Yes/No toggle), Number_Required (Yes/No), Units
-(e.g. "Inch (in); Millimeter (mm)"), Description, and an optional Variant for the rare variable that
-behaves differently in one variant. Requiredness is taken from the original [OPT. ...] notation and
-then removed from the format text, so the format and the toggle can never disagree.
+The Variables sheet carries, per variable: Required (Yes/No), Type (Text / Number / Toggle), Units
+(e.g. "Inch (in); Millimeter (mm)", for Number), Text_If_Yes (for Toggle, e.g. "CUS"), Description, and an
+optional Variant for the rare variable that behaves differently in one variant. Requiredness is taken from
+the original [OPT. ...] notation and then removed from the format text, so the format and the Required
+column can never disagree.
 
 It is deliberately strict: if an ENABLED article has a format variable that cannot be matched to
 a description, or has a description line that cannot be placed, it stops with an error instead of
@@ -65,6 +66,9 @@ PROPOSED_NOTE = "PROPOSED ADDITION - NOT IN CURRENT WINDCHILL LIST."
 # "number required" with the unit dropdown below. Compound entries (L x W x H, MIN-MAX ranges, "force OR
 # range") stay free text because one number plus one unit cannot express them - the maintainer can switch
 # any of them on in the workbook. The converter stops if one of these no longer exists in the source.
+# Variables named CUSTOM are a yes/no switch: "yes" writes CUS into the description (the original list's examples:
+# "... M12 TO M8 CUS", "BRACKET SENSOR CUS 3DP"). The same idea works for any future variable - see the Text_If_Yes column.
+TOGGLE_TEXT = {"CUSTOM": "CUS"}
 DEFAULT_UNITS = "Inch (in); Millimeter (mm)"
 NUMERIC_VARIABLES = {
     ("BEARING", "OD"),
@@ -136,7 +140,7 @@ def strip_opt(fmt):
 
 def add_toggle_columns(name, rows_for_article, variables, notes):
     """
-    Fill Required / Number_Required / Units on this article's Variables rows (the ones appended since the
+    Fill Required / Type / Units / Text_If_Yes on this article's Variables rows (the ones appended since the
     article's rows were first seen). A variable that is required in some variants and optional in others gets
     the majority value on its general row plus a small Variant row for each variant that differs.
     """
@@ -157,12 +161,14 @@ def add_toggle_columns(name, rows_for_article, variables, notes):
         for variant, req in notation.items():
             if variant and req != general:
                 extra_rows.append({"Article_Name": name, "Variable": v["Variable"], "Required": "Yes" if req else "No",
-                                   "Number_Required": "", "Units": "", "Description": "", "Variant": variant})
+                                   "Type": "", "Units": "", "Text_If_Yes": "", "Description": "", "Variant": variant})
                 notes.append(f"{name} / {v['Variable']}: {'required' if req else 'optional'} in variant '{variant}' but "
                              f"{'required' if general else 'optional'} in the others -> added a Variant row for it")
         numeric = (name, v["Variable"]) in NUMERIC_VARIABLES
-        v["Number_Required"] = "Yes" if numeric else "No"
+        toggle_text = TOGGLE_TEXT.get(v["Variable"], "")
+        v["Type"] = "Number" if numeric else ("Toggle" if toggle_text else "Text")
         v["Units"] = DEFAULT_UNITS if numeric else ""
+        v["Text_If_Yes"] = toggle_text
     variables.extend(extra_rows)
 
 
@@ -282,8 +288,10 @@ def convert(src):
     missing = sorted(NUMERIC_VARIABLES - present)
     if missing:
         sys.exit(f"NUMERIC_VARIABLES lists variables that are not in the source: {missing}")
-    notes.append("number + unit dropdown (" + DEFAULT_UNITS + ") set for: "
+    notes.append("Type = Number with a unit dropdown (" + DEFAULT_UNITS + ") set for: "
                  + "; ".join(f"{a} / {v}" for a, v in sorted(NUMERIC_VARIABLES)))
+    toggles = sorted((v["Article_Name"], v["Variable"]) for v in variables if v.get("Type") == "Toggle")
+    notes.append("Type = Toggle (Yes adds the Text_If_Yes) set for: " + "; ".join(f"{a} / {v} -> {TOGGLE_TEXT[v]}" for a, v in toggles))
 
     for a in articles:
         a["Description_Format"] = strip_opt(a["Description_Format"])
@@ -309,9 +317,10 @@ README_LINES = [
     ("h2", "Sheet: Variables  (one row per variable, per Article_Name)"),
     ("t", "Article_Name", "Must match the Article_Name on the Articles sheet."),
     ("t", "Variable", "The variable's name as written inside the brackets of the format. Upper/lower case does not matter."),
-    ("t", "Required", "Pick Yes or No from the dropdown - you can switch it at any time. Yes = the engineer must fill it in before the description can be saved. No = optional: if left blank it is dropped from the description. Blank = follow the format's old OPT. shorthand (see below)."),
-    ("t", "Number_Required", "Yes = the engineer must enter a number: digits with an optional decimal point, such as 1.500 or .175 (no letters, no units - the unit is chosen separately). No or blank = free text."),
-    ("t", "Units", "Only used when Number_Required is Yes. The units the engineer can choose from; they appear as a dropdown beside the number box. Separate them with semicolons, e.g.  Inch (in); Millimeter (mm).  The text inside the brackets is what is written after the number (1.500 in); the first unit is selected by default. Leave blank for a number with no unit."),
+    ("t", "Required", "Pick Yes or No from the dropdown - you can switch it at any time. Yes = the engineer must fill it in before the description can be saved. No = optional: if left blank it is dropped from the description. Blank = follow the format's old OPT. shorthand (see below). Not used for Toggle variables, which are always optional."),
+    ("t", "Type", "How the engineer fills the variable in - pick Text, Number or Toggle from the dropdown (blank = Text).  Text: a free-text box.  Number: a number box (digits with an optional decimal point, such as 1.500 or .175 - no letters) with the unit dropdown described under Units.  Toggle: a Yes/No button; Yes writes the Text_If_Yes into the description at the variable's place, No writes nothing."),
+    ("t", "Units", "Only used when Type is Number. The units the engineer can choose from; they appear as a dropdown beside the number box. Separate them with semicolons, e.g.  Inch (in); Millimeter (mm).  The text inside the brackets is what is written after the number (1.500 in); the first unit is selected by default. Leave blank for a number with no unit."),
+    ("t", "Text_If_Yes", "Only used when Type is Toggle. The text added to the description when the engineer switches the toggle to Yes, e.g. CUS. Use a different text for each toggle you create (for example CUS for CUSTOM). A toggle is always optional - No simply adds nothing - so Required is ignored for it."),
     ("t", "Description", "Help text shown under the variable's entry box."),
     ("t", "Variant", "Optional, rarely needed. Leave blank so the row applies to every variant. To make one variant different, add a second row for the same variable and put that variant's label here (exactly as written on the Articles sheet); fill in only the cells that differ - blank cells are inherited from the general row. Example: CABLE SHUTOFF / SHUTOFF DIAMETER is required for STANDARD and MODIFIED but optional for CUSTOM."),
     ("h2", "Format notation (Description_Format)"),
@@ -319,12 +328,14 @@ README_LINES = [
     ("t", "Plain text", "Anything outside brackets is fixed text and always included, e.g.  [INTERFACE A] TO [INTERFACE B]  always contains the word TO."),
     ("t", "Spacing", "The app joins everything with single spaces and removes the gap left by a blank optional variable."),
     ("t", "[OPT. MISC]", "Older shorthand for an optional variable. It is still understood, but only when that variable's Required cell is blank. When Required has a value, the Required column wins (and the app's Data check mentions it if the format says OPT. but Required says Yes)."),
+    ("h2", "Capital letters and length"),
+    ("p", "The app writes the description in capitals, whatever the engineer types - except the unit it adds itself after a Number (1.500 in), which keeps the case written in the Units column. Under the description it shows how many characters Article_Name + a space + the description add up to, and warns when that is more than 40."),
     ("h2", "Adding or removing a variable"),
     ("p", "To ADD a variable: put [NAME] in the Description_Format where it should appear, and add a row for NAME on the Variables sheet. To REMOVE one: delete [NAME] from the format and delete its Variables row. The app builds the entry boxes from both sheets, so nothing else needs to change - and it never silently loses a variable. If you add a Variables row but forget the format, the variable is still offered, at the END of the description, and the Data check tells you to place it. If you delete the Variables row but leave [NAME] in the format, the box is still shown (without help text) and the Data check tells you."),
     ("h2", "Variants (see CABLE SHUTOFF and CRIMP DIE for working examples)"),
     ("p", "When an Article_Name needs different formats depending on a choice, add one Articles row per choice. Give every row the same Article_Name, a different label in Variant, and its own Description_Format. The engineer picks the variant first, then sees only that format's entry boxes. The Variables sheet is shared by Article_Name; use its Variant column only for the cases described above."),
     ("h2", "Adding or changing an Article_Name"),
-    ("p", "1) Add (or edit) its row on the Articles sheet.  2) Add one Variables row for every [variable] in its format, and set Required (plus Number_Required and Units where a number is needed).  3) Set Enabled.  4) Save. The app's Article Names tab shows a 'Data check' list of any mismatches it finds (for Enabled rows)."),
+    ("p", "1) Add (or edit) its row on the Articles sheet.  2) Add one Variables row for every [variable] in its format, and set Required and Type (plus Units for a Number, or Text_If_Yes for a Toggle).  3) Set Enabled.  4) Save. The app's Article Names tab shows a 'Data check' list of any mismatches it finds (for Enabled rows)."),
     ("h2", "Tip"),
     ("p", "You can keep this workbook open in Excel while engineers use the app - the app reads the last saved copy. If you save a change that has a mistake, the Data check list tells you what to fix."),
 ]
@@ -399,8 +410,8 @@ def write_workbook(articles, variables, out_path):
 
     # --- Variables ----------------------------------------------------------------------------
     va = wb.create_sheet("Variables")
-    vheaders = ["Article_Name", "Variable", "Required", "Number_Required", "Units", "Description", "Variant"]
-    vwidths = [30, 30, 12, 17, 34, 110, 32]
+    vheaders = ["Article_Name", "Variable", "Required", "Type", "Units", "Text_If_Yes", "Description", "Variant"]
+    vwidths = [30, 30, 12, 12, 34, 16, 110, 32]
     for i, (h, w) in enumerate(zip(vheaders, vwidths), start=1):
         c = va.cell(row=1, column=i, value=h)
         c.font, c.fill, c.border = head_font, navy_fill, border
@@ -409,24 +420,28 @@ def write_workbook(articles, variables, out_path):
     va.row_dimensions[1].height = 24
     centered = Alignment(vertical="top", horizontal="center", wrap_text=True)
     for r, v in enumerate(variables, start=2):
-        vals = [v["Article_Name"], v["Variable"], v["Required"], v["Number_Required"], v["Units"], v["Description"], v["Variant"]]
+        vals = [v["Article_Name"], v["Variable"], v["Required"], v["Type"], v["Units"], v["Text_If_Yes"], v["Description"], v["Variant"]]
         for i, val in enumerate(vals, start=1):
             c = va.cell(row=r, column=i, value=val if val != "" else None)
             c.font, c.border = body_font, border
-            c.alignment = centered if i in (3, 4) else top_wrap
+            c.alignment = centered if i in (3, 4, 6) else top_wrap
     last_v = max(len(variables) + 1, 2)
     va.freeze_panes = "C2"
-    va.auto_filter.ref = f"A1:G{last_v}"
-    for col, title in (("C", "Required"), ("D", "Number_Required")):
-        yn = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True, showErrorMessage=True,
-                            errorTitle=title, error="Choose Yes or No (or leave blank).")
-        va.add_data_validation(yn)
-        yn.add(f"{col}2:{col}2000")
-    # Required: Yes stands out in the app's red, No fades back. Number_Required: Yes is picked out in navy.
+    va.auto_filter.ref = f"A1:H{last_v}"
+    yn = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True, showErrorMessage=True,
+                        errorTitle="Required", error="Choose Yes or No (or leave blank).")
+    va.add_data_validation(yn)
+    yn.add("C2:C2000")
+    kinds = DataValidation(type="list", formula1='"Text,Number,Toggle"', allow_blank=True, showErrorMessage=True,
+                           errorTitle="Type", error="Choose Text, Number or Toggle (or leave blank for Text).")
+    va.add_data_validation(kinds)
+    kinds.add("D2:D2000")
+    # Required: Yes stands out in the app's red, No fades back. Type: Number is picked out in navy, Toggle in amber.
     va.conditional_formatting.add("C2:C2000", FormulaRule(formula=['$C2="Yes"'], font=Font(color=RED, bold=True)))
     va.conditional_formatting.add("C2:C2000", FormulaRule(formula=['$C2="No"'], font=Font(color="5F6368")))
-    va.conditional_formatting.add("D2:D2000", FormulaRule(formula=['$D2="Yes"'], fill=PatternFill("solid", bgColor="E4EAF4", fgColor="E4EAF4"), font=Font(color=NAVY, bold=True)))
-    va.conditional_formatting.add("D2:D2000", FormulaRule(formula=['$D2="No"'], font=Font(color="5F6368")))
+    va.conditional_formatting.add("D2:D2000", FormulaRule(formula=['$D2="Number"'], fill=PatternFill("solid", bgColor="E4EAF4", fgColor="E4EAF4"), font=Font(color=NAVY, bold=True)))
+    va.conditional_formatting.add("D2:D2000", FormulaRule(formula=['$D2="Toggle"'], fill=PatternFill("solid", bgColor="FFF4D6", fgColor="FFF4D6"), font=Font(color="7A5200", bold=True)))
+    va.conditional_formatting.add("D2:D2000", FormulaRule(formula=['$D2="Text"'], font=Font(color="5F6368")))
 
     wb.active = wb.sheetnames.index("Articles")
     for s in wb.worksheets:

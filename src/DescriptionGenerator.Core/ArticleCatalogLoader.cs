@@ -109,7 +109,8 @@ public static class ArticleCatalogLoader
 
     /// <summary>
     /// Reads the Variables sheet. Besides Article_Name, Variable and Description it understands the optional columns
-    /// Required, Number_Required, Units and Variant; a column that is missing or a cell that is blank simply means "not set".
+    /// Required, Type (Text / Number / Toggle), Units, Text_If_Yes and Variant; a column that is missing or a cell that is
+    /// blank simply means "not set". The older Number_Required column is still understood when Type is blank.
     /// Problems in rows that belong to a Disabled article are not reported (those articles may be unfinished).
     /// </summary>
     private static Dictionary<string, List<VariableDefinition>> ReadVariableRows(Table table, Dictionary<string, bool> articleEnabled, List<string> issues)
@@ -149,16 +150,16 @@ public static class ArticleCatalogLoader
             if (!requiredRecognized)
                 Report($"the Required value \"{table.Get(row, "REQUIRED")}\" was not recognized, so it is treated as blank (the format's OPT. notation decides). Use Yes or No.");
 
-            var number = ParseToggle(table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC"), out var numberRecognized);
-            if (!numberRecognized)
-                Report($"the Number_Required value \"{table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC")}\" was not recognized, so a number is not required. Use Yes or No.");
+            var kind = ReadKind(table, row, out var kindProblem);
+            if (kindProblem is not null)
+                Report(kindProblem);
 
             var unitsText = table.Get(row, "UNITS", "UNIT");
             var units = UnitOption.ParseList(unitsText, out var unitProblems);
             foreach (var problem in unitProblems)
                 Report($"in Units, {problem}.");
-            if (units.Count > 0 && number != true)
-                Report("Units are listed but Number_Required is not Yes, so the units are ignored.");
+
+            var yesText = DescriptionTemplate.Clean(table.Get(row, "TEXTIFYES", "YESTEXT", "TOGGLETEXT", "TEXTWHENYES", "ADDSTEXT", "TEXTIFON"));
 
             // The same variable twice (for the same variant) is a copy-paste slip; the first row wins.
             if (!seen.Add($"{articleKey}\u0001{DescriptionTemplate.KeyOf(variable)}\u0001{DescriptionTemplate.KeyOf(variant)}"))
@@ -173,12 +174,50 @@ public static class ArticleCatalogLoader
                 variable,
                 Description: DescriptionTemplate.Clean(table.Get(row, "DESCRIPTION")),
                 Required: required,
-                NumberRequired: number,
+                Kind: kind,
                 Units: units,
                 Variant: variant,
-                SourceRow: rowNumber));
+                SourceRow: rowNumber,
+                YesText: yesText.Length > 0 ? yesText : null));
         }
         return result;
+    }
+
+    /// <summary>
+    /// The variable's kind for one Variables row. The Type column decides (Text, Number or Toggle - a few other words are
+    /// accepted, see <see cref="ParseKind"/>); when it is blank the older Number_Required = Yes still means Number.
+    /// Null when nothing is set. <paramref name="problem"/> describes an unrecognized cell.
+    /// </summary>
+    private static VariableKind? ReadKind(Table table, string?[] row, out string? problem)
+    {
+        problem = null;
+        var typeText = table.Get(row, "TYPE", "VARIABLETYPE", "KIND", "ENTRYTYPE");
+        if (typeText is not null)
+        {
+            var parsed = ParseKind(typeText);
+            if (parsed is not null)
+                return parsed;
+            problem = $"the Type \"{DescriptionTemplate.Clean(typeText)}\" was not recognized, so it is treated as Text. Use Text, Number or Toggle.";
+            return VariableKind.Text;
+        }
+
+        var legacy = ParseToggle(table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC"), out var recognized);
+        if (!recognized)
+            problem = $"the Number_Required value \"{table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC")}\" was not recognized, so a number is not required. Use Yes or No.";
+        return legacy == true ? VariableKind.Number : null;
+    }
+
+    /// <summary>Reads a Type cell: Text/String(s)/Free text, Number/Float/With Units, Toggle/Yes-No/Checkbox/Switch. Null when it is none of those.</summary>
+    internal static VariableKind? ParseKind(string? text)
+    {
+        var key = HeaderKey(text);
+        return key switch
+        {
+            "TEXT" or "STRING" or "STRINGS" or "FREETEXT" or "TEXTS" => VariableKind.Text,
+            "NUMBER" or "NUMBERS" or "NUMERIC" or "FLOAT" or "DECIMAL" or "WITHUNITS" or "UNITS" or "NUMBERWITHUNITS" or "NUMBERUNITS" or "MEASUREMENT" => VariableKind.Number,
+            "TOGGLE" or "TOGGLES" or "YESNO" or "YES/NO" or "CHECKBOX" or "SWITCH" or "BOOLEAN" or "BOOL" => VariableKind.Toggle,
+            _ => null,
+        };
     }
 
     // ---- Data check (only for Enabled rows: disabled rows are allowed to be unfinished) --------------
@@ -226,6 +265,21 @@ public static class ArticleCatalogLoader
         foreach (var name in appended)
             issues.Add($"{article.Name}: the variable \"{name}\" is on the Variables sheet but no format places it, so it was added to the end of the description. Add [{name}] to the format to choose where it goes.");
 
+        // Settings that only make sense for one Type: say so when they sit on a variable of another Type, or are missing.
+        foreach (var definition in article.Definitions)
+        {
+            var effective = EffectiveKind(article, definition);
+            if (definition.Units is { Count: > 0 } && effective != VariableKind.Number)
+                issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): Units are listed but the Type is not Number, so the units are ignored.");
+            if (!string.IsNullOrWhiteSpace(definition.YesText) && effective != VariableKind.Toggle)
+                issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): Text_If_Yes is filled in but the Type is not Toggle, so it is ignored.");
+            if (definition.Variant.Length == 0 && effective == VariableKind.Toggle && string.IsNullOrWhiteSpace(definition.YesText)
+                && !article.Definitions.Any(d => d.Variant.Length > 0 && DescriptionTemplate.KeyOf(d.Name) == DescriptionTemplate.KeyOf(definition.Name) && !string.IsNullOrWhiteSpace(d.YesText)))
+                issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): the Type is Toggle but Text_If_Yes is blank, so switching it to Yes would add nothing.");
+            if (definition.Required == true && effective == VariableKind.Toggle)
+                issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): Required is Yes on a Toggle, which is ignored - a toggle is always optional (No simply adds nothing).");
+        }
+
         // A row for one variant that names a variable that variant's format does not use has no effect.
         foreach (var definition in article.Definitions.Where(d => d.Variant.Length > 0))
         {
@@ -241,6 +295,12 @@ public static class ArticleCatalogLoader
             }
         }
     }
+
+    /// <summary>The Type a row ends up with: its own, else the general row's for the same variable, else Text.</summary>
+    private static VariableKind EffectiveKind(ArticleName article, VariableDefinition definition)
+        => definition.Kind
+           ?? article.Definitions.FirstOrDefault(d => d.Variant.Length == 0 && DescriptionTemplate.KeyOf(d.Name) == DescriptionTemplate.KeyOf(definition.Name))?.Kind
+           ?? VariableKind.Text;
 
     // ---- Table / header helpers ---------------------------------------------------------------------
 
