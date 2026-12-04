@@ -53,7 +53,7 @@ internal sealed class ArticlesView : Panel
                 a.Name,
                 f.IsEnabled,
                 f.VariantLabel,
-                f.HasTemplate ? f.FormatText : (f.FormatText.Length > 0 ? f.FormatText + " (no format yet)" : "(no format yet)"),
+                f.HasTemplate ? f.DisplayFormat : (f.FormatText.Length > 0 ? f.FormatText + " (no format yet)" : "(no format yet)"),
                 f.Comments)))
             .OrderBy(r => r.ArticleName, StringComparer.OrdinalIgnoreCase)
             .ToList();

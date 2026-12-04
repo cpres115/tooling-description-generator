@@ -131,11 +131,97 @@ public sealed class ShippedDataTests
         foreach (var entry in entries)
         {
             var split = entry.IndexOf('=');
-            draft.SetValue(entry[..split], entry[(split + 1)..]);
+            var name = entry[..split];
+            var value = entry[(split + 1)..];
+
+            // A number variable takes the number only; its unit is picked from the dropdown. The examples are written
+            // the way the finished description reads ("2 mm"), so split that back into number + unit.
+            var spec = draft.Variables.Single(v => v.Name == name);
+            if (spec.IsNumeric)
+            {
+                var space = value.IndexOf(' ');
+                var symbol = value[(space + 1)..];
+                draft.SetUnit(name, spec.Units.Single(u => u.Symbol == symbol));
+                value = value[..space];
+            }
+            draft.SetValue(name, value);
         }
 
         Assert.True(draft.CanSave, $"{articleName}: not complete - preview is \"{draft.PreviewText}\"");
         Assert.Equal(expectedFullExample, $"{articleName} {draft.FinalText}");
+    }
+
+    [Fact]
+    public void NoFormatInTheFileUsesOptNotation_TheRequiredColumnDecidesInstead()
+    {
+        foreach (var article in Catalog.Value.Articles)
+            foreach (var format in article.Formats)
+                Assert.DoesNotContain("OPT.", format.FormatText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TheRequiredColumn_DecidesWhichVariablesAreOptional()
+    {
+        var actuator = Catalog.Value.EnabledArticles.Single(a => a.Name == "ACTUATOR").EnabledFormats[0];
+        var optional = actuator.Variables.Where(v => v.IsOptional).Select(v => v.Name);
+
+        Assert.Equal(["MISC"], optional);
+        Assert.Equal("[TYPE] [DRIVE] [OPT. MISC]", actuator.DisplayFormat);
+    }
+
+    [Fact]
+    public void TheEightSingleMeasurementVariables_AreNumbersWithInchAndMillimeterUnits()
+    {
+        var expected = new[]
+        {
+            ("BEARING", "OD"), ("BEARING", "ID"), ("COIL MANDREL TOOL", "MANDREL DIAMETER"), ("GAUGE", "SIZE"),
+            ("RAIL", "LENGTH"), ("SHAFT", "DIAMETER"), ("SHAFT", "LENGTH"), ("THREADED INSERT", "LENGTH"),
+        };
+
+        var numeric = Catalog.Value.Articles
+            .SelectMany(a => a.Definitions.Where(d => d.NumberRequired == true).Select(d => (a.Name, d.Name)))
+            .OrderBy(x => x.Item1).ThenBy(x => x.Item2)
+            .ToList();
+        Assert.Equal(expected.OrderBy(x => x.Item1).ThenBy(x => x.Item2), numeric);
+
+        foreach (var (article, variable) in expected)
+        {
+            var definition = Catalog.Value.Articles.Single(a => a.Name == article).Definitions.Single(d => d.Name == variable);
+            Assert.Equal(["Inch (in)", "Millimeter (mm)"], definition.Units!.Select(u => u.Display));
+            Assert.Equal(["in", "mm"], definition.Units!.Select(u => u.Symbol));
+        }
+    }
+
+    [Fact]
+    public void ANumberVariable_TakesTheNumberAndTheChosenUnit_AndRejectsOtherText()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var draft = new DescriptionDraft(article);
+        draft.SelectFormat(article.EnabledFormats[0]);
+        var od = draft.Variables.Single(v => v.Name == "OD");
+
+        draft.SetValue("TYPE", "BALL");
+        draft.SetValue("OD", "1.500");
+        draft.SetValue("ID", "10");
+        draft.SetUnit("ID", od.Units.Single(u => u.Symbol == "mm"));
+        Assert.Equal("BALL 1.500 in 10 mm", draft.FinalText);
+        Assert.True(draft.CanSave);
+
+        draft.SetValue("OD", "about 1.5");
+        Assert.False(draft.CanSave);
+        Assert.NotNull(draft.GetProblem(od));
+    }
+
+    [Fact]
+    public void ShutoffDiameter_IsRequiredForStandardAndModified_ButOptionalForCustom()
+    {
+        var shutoff = Catalog.Value.EnabledArticles.Single(a => a.Name == "CABLE SHUTOFF");
+        bool IsOptional(string variant) => shutoff.EnabledFormats.Single(f => f.VariantLabel == variant)
+            .Variables.Single(v => v.Name == "SHUTOFF DIAMETER").IsOptional;
+
+        Assert.False(IsOptional("CLASS: STANDARD (STD)"));
+        Assert.False(IsOptional("CLASS: MODIFIED (MOD)"));
+        Assert.True(IsOptional("CLASS: CUSTOM (CUS)"));
     }
 
     [Fact]

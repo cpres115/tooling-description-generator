@@ -18,6 +18,9 @@ public sealed class DescriptionFormat
         // TBD, N/A, blank or anything without a [variable] is "no format defined yet".
         var parsed = DescriptionTemplate.Parse(formatText);
         Template = parsed.Variables.Count > 0 ? parsed : null;
+
+        // Until the Variables sheet has been applied (see ArticleName), a variable behaves as the format's notation says.
+        Resolve(Template, Template?.Variables.Select(v => new VariableSpec(v.Name, v.IsOptional)).ToList() ?? [], []);
     }
 
     /// <summary>Blank for an Article_Name with a single format.</summary>
@@ -30,23 +33,58 @@ public sealed class DescriptionFormat
     /// <summary>1-based row number on the Articles sheet, for messages.</summary>
     public int SourceRow { get; }
 
-    /// <summary>Null when no usable format is defined; the engineer must then use Master Override.</summary>
+    /// <summary>The format exactly as written on the Articles sheet. Null when none is usable; the engineer must then use Override Text.</summary>
     public DescriptionTemplate? Template { get; }
 
     public bool HasTemplate => Template is not null;
+
+    /// <summary>
+    /// The template the app actually builds from: <see cref="Template"/> plus, at the end, any variables the Variables
+    /// sheet lists that no format places. Null when there is no usable format.
+    /// </summary>
+    public DescriptionTemplate? EffectiveTemplate { get; private set; }
+
+    /// <summary>The variables of this format in order, with the Required / number / unit settings from the Variables sheet applied.</summary>
+    public IReadOnlyList<VariableSpec> Variables { get; private set; } = [];
+
+    /// <summary>Variables added to the end because the Variables sheet lists them but no format places them.</summary>
+    public IReadOnlyList<string> AppendedVariables { get; private set; } = [];
+
+    /// <summary>The format as shown to people: each variable as [NAME] or [OPT. NAME] according to what it really is.</summary>
+    public string DisplayFormat { get; private set; } = string.Empty;
+
+    internal void Resolve(DescriptionTemplate? effective, IReadOnlyList<VariableSpec> variables, IReadOnlyList<string> appended)
+    {
+        EffectiveTemplate = effective;
+        Variables = variables;
+        AppendedVariables = appended;
+        DisplayFormat = effective is null
+            ? FormatText
+            : effective.ToNotation(name => variables.First(v => DescriptionTemplate.KeyOf(v.Name) == DescriptionTemplate.KeyOf(name)).IsOptional);
+    }
 
     public override string ToString() => VariantLabel.Length > 0 ? VariantLabel : "Standard";
 }
 
 public sealed class ArticleName
 {
-    private readonly Dictionary<string, string> _variableDescriptions;
+    private readonly List<VariableDefinition> _definitions;
 
+    /// <summary>For callers that only have help text for each variable (name -> description).</summary>
     public ArticleName(string name, IReadOnlyList<DescriptionFormat> formats, Dictionary<string, string> variableDescriptions)
+        : this(name, formats, variableDescriptions.Select(pair => new VariableDefinition(pair.Key, pair.Value)))
+    {
+    }
+
+    public ArticleName(string name, IReadOnlyList<DescriptionFormat> formats, IEnumerable<VariableDefinition> variables)
     {
         Name = name;
         Formats = formats;
-        _variableDescriptions = variableDescriptions;
+        _definitions = variables
+            .Select(v => v with { Name = DescriptionTemplate.Clean(v.Name), Variant = DescriptionTemplate.Clean(v.Variant) })
+            .Where(v => v.Name.Length > 0)
+            .ToList();
+        ResolveFormats();
     }
 
     public string Name { get; }
@@ -61,15 +99,203 @@ public sealed class ArticleName
 
     public string Comments => string.Join(" | ", Formats.Select(f => f.Comments).Where(c => c.Length > 0).Distinct());
 
-    /// <summary>Normalized names of every variable the Variables sheet describes for this Article_Name.</summary>
-    internal IEnumerable<string> VariableKeys => _variableDescriptions.Keys;
+    /// <summary>Every row of the Variables sheet that belongs to this Article_Name, in sheet order.</summary>
+    public IReadOnlyList<VariableDefinition> Definitions => _definitions;
 
-    /// <summary>Help text for a variable, or null if the Variables sheet has none.</summary>
+    /// <summary>Help text for a variable (the general row, else any variant's), or null if the Variables sheet has none.</summary>
     public string? GetVariableDescription(string variableName)
-        => _variableDescriptions.TryGetValue(DescriptionTemplate.KeyOf(variableName), out var text) && text.Length > 0 ? text : null;
+    {
+        var key = DescriptionTemplate.KeyOf(variableName);
+        return _definitions
+            .Where(d => DescriptionTemplate.KeyOf(d.Name) == key && !string.IsNullOrWhiteSpace(d.Description))
+            .OrderBy(d => d.Variant.Length > 0)
+            .Select(d => DescriptionTemplate.Clean(d.Description))
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Works out, for every format, which variables it has and how each behaves. The format places the variables; the
+    /// Variables sheet describes them. A row for the format's own variant overrides the general row field by field, so a
+    /// shared variable can be required in one variant and optional in another. A variable that is listed on the sheet but
+    /// placed by no format is not dropped - it is added to the end, so it is never silently lost.
+    /// </summary>
+    private void ResolveFormats()
+    {
+        string Key(string text) => DescriptionTemplate.KeyOf(text);
+
+        var placedAnywhere = Formats
+            .Where(f => f.Template is not null)
+            .SelectMany(f => f.Template!.Variables)
+            .Select(v => Key(v.Name))
+            .ToHashSet();
+
+        foreach (var format in Formats)
+        {
+            if (format.Template is null)
+                continue;
+
+            var variantKey = Key(format.VariantLabel);
+            var extras = _definitions
+                .Where(d => !placedAnywhere.Contains(Key(d.Name)) && (d.Variant.Length == 0 || Key(d.Variant) == variantKey))
+                .GroupBy(d => Key(d.Name))
+                .Select(g => g.First().Name)
+                .ToList();
+
+            var template = extras.Count > 0 ? format.Template.WithVariablesAppended(extras) : format.Template;
+            var specs = template.Variables.Select(v => BuildSpec(v, variantKey)).ToList();
+            format.Resolve(template, specs, extras);
+        }
+    }
+
+    private VariableSpec BuildSpec(TemplateVariable placed, string variantKey)
+    {
+        var key = DescriptionTemplate.KeyOf(placed.Name);
+        var general = _definitions.FirstOrDefault(d => DescriptionTemplate.KeyOf(d.Name) == key && d.Variant.Length == 0);
+        var specific = variantKey.Length == 0
+            ? null
+            : _definitions.FirstOrDefault(d => DescriptionTemplate.KeyOf(d.Name) == key && DescriptionTemplate.KeyOf(d.Variant) == variantKey);
+
+        var description = NonBlank(specific?.Description) ?? NonBlank(general?.Description);
+        var required = specific?.Required ?? general?.Required;
+        var isNumeric = specific?.NumberRequired ?? general?.NumberRequired ?? false;
+        var units = specific?.Units is { Count: > 0 } own ? own : general?.Units ?? [];
+
+        return new VariableSpec(
+            placed.Name,
+            // The Required column decides when it has a value; otherwise the format's [OPT. ...] notation does.
+            isOptional: required is { } mustFill ? !mustFill : placed.IsOptional,
+            description,
+            isNumeric,
+            isNumeric ? units : []);
+    }
+
+    private static string? NonBlank(string? text)
+    {
+        var clean = DescriptionTemplate.Clean(text);
+        return clean.Length == 0 ? null : clean;
+    }
 
     public override string ToString() => Name;
 }
+
+/// <summary>One unit an engineer can choose for a number, e.g. "Inch (in)": shown as <see cref="Display"/>, written as <see cref="Symbol"/>.</summary>
+public sealed record UnitOption(string Display, string Symbol)
+{
+    public override string ToString() => Display;
+
+    /// <summary>Joins a number and this unit: "1.500" + in -> "1.500 in". Symbols such as ° or % sit directly against the number.</summary>
+    public string Attach(string number)
+        => Symbol.Length > 0 && !char.IsLetterOrDigit(Symbol[0]) ? number + Symbol : $"{number} {Symbol}";
+
+    /// <summary>
+    /// Reads a Units cell such as <c>Inch (in); Millimeter (mm)</c>. Entries are separated by semicolons, commas outside
+    /// brackets, "|" or line breaks. The text in the last (...) is what is written into the description; an entry
+    /// without brackets is used as it stands.
+    /// </summary>
+    public static IReadOnlyList<UnitOption> ParseList(string? text, out List<string> problems)
+    {
+        problems = [];
+        var units = new List<UnitOption>();
+        foreach (var entry in SplitEntries(text ?? string.Empty))
+        {
+            var display = DescriptionTemplate.Clean(entry);
+            if (display.Length == 0)
+                continue;
+
+            var symbol = display;
+            var open = display.LastIndexOf('(');
+            if (open >= 0 && display.EndsWith(')'))
+                symbol = DescriptionTemplate.Clean(display[(open + 1)..^1]);
+
+            if (symbol.Length == 0)
+            {
+                problems.Add($"the unit \"{display}\" has nothing inside its brackets, so it was skipped");
+                continue;
+            }
+            if (units.Any(u => string.Equals(u.Symbol, symbol, StringComparison.OrdinalIgnoreCase)))
+            {
+                problems.Add($"the unit \"{symbol}\" is listed more than once; the repeat was skipped");
+                continue;
+            }
+            units.Add(new UnitOption(display, symbol));
+        }
+        return units;
+    }
+
+    private static IEnumerable<string> SplitEntries(string text)
+    {
+        var depth = 0;
+        var current = new System.Text.StringBuilder();
+        foreach (var c in text)
+        {
+            if (c == '(') depth++;
+            else if (c == ')') depth = Math.Max(0, depth - 1);
+
+            if (c is ';' or '|' or '\r' or '\n' || (c == ',' && depth == 0))
+            {
+                yield return current.ToString();
+                current.Clear();
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+        yield return current.ToString();
+    }
+}
+
+/// <summary>
+/// How one variable of one format behaves, after the Variables sheet has been applied: whether it must be filled in,
+/// whether it takes a number (and in which units), and the help text shown under its entry box.
+/// </summary>
+public sealed class VariableSpec
+{
+    private static readonly System.Text.RegularExpressions.Regex NumberPattern = new(@"^-?(\d+(\.\d+)?|\.\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public VariableSpec(string name, bool isOptional, string? description = null, bool isNumeric = false, IReadOnlyList<UnitOption>? units = null)
+    {
+        Name = name;
+        IsOptional = isOptional;
+        Description = description;
+        IsNumeric = isNumeric;
+        Units = units ?? [];
+    }
+
+    public string Name { get; }
+    public bool IsOptional { get; }
+    public string? Description { get; }
+
+    /// <summary>True when the engineer must enter a number (a decimal value) rather than free text.</summary>
+    public bool IsNumeric { get; }
+
+    /// <summary>The units offered next to a number; empty for a number with no unit, or for a text variable.</summary>
+    public IReadOnlyList<UnitOption> Units { get; }
+
+    public bool HasUnits => Units.Count > 0;
+
+    /// <summary>A plain decimal: digits with an optional leading minus and an optional decimal part (<c>1.500</c>, <c>.175</c>, <c>-20</c>; not <c>1.</c>, <c>1,5</c> or <c>1.5 in</c>).</summary>
+    public static bool IsValidNumber(string text) => NumberPattern.IsMatch(text);
+
+    public override string ToString() => Name;
+}
+
+/// <summary>One row of the Variables sheet, as read. Blank cells are null so a variant's row can inherit from the general row.</summary>
+/// <param name="Name">The variable's name as used inside the brackets of a format, without any OPT. prefix.</param>
+/// <param name="Description">Help text for the entry box.</param>
+/// <param name="Required">True = must be filled in, false = optional, null = follow the format's [OPT. ...] notation.</param>
+/// <param name="NumberRequired">True = the engineer must enter a number; null/false = free text.</param>
+/// <param name="Units">The units offered with a number, in order. Ignored unless <paramref name="NumberRequired"/> is true.</param>
+/// <param name="Variant">Blank = applies to every variant; otherwise only the Articles row with this Variant label.</param>
+/// <param name="SourceRow">1-based row number on the Variables sheet, for messages.</param>
+public sealed record VariableDefinition(
+    string Name,
+    string? Description = null,
+    bool? Required = null,
+    bool? NumberRequired = null,
+    IReadOnlyList<UnitOption>? Units = null,
+    string Variant = "",
+    int SourceRow = 0);
 
 /// <summary>Everything read from the data workbook, plus anything suspicious found while reading it.</summary>
 public sealed class ArticleCatalog
@@ -109,6 +335,14 @@ public sealed record DescriptionEntry(
     string EngineerName,
     DateTime CreatedAtUtc,
     bool IsOverride);
+
+/// <summary>Previously saved descriptions for one Article_Name, newest first, each distinct description listed once.</summary>
+/// <param name="Entries">At most the requested number of entries.</param>
+/// <param name="TotalDistinct">How many distinct descriptions exist in all (can exceed <c>Entries.Count</c>).</param>
+public sealed record HistoryExamples(IReadOnlyList<DescriptionEntry> Entries, int TotalDistinct)
+{
+    public static HistoryExamples None { get; } = new([], 0);
+}
 
 /// <summary>The data workbook could not be read at all (missing, locked, corrupt, or missing required sheets/columns).</summary>
 public sealed class CatalogLoadException : Exception

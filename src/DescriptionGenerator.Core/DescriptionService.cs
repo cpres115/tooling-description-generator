@@ -89,4 +89,11 @@ public sealed class DescriptionService
         => _history.Add(draft.Article.Name, draft.VariantLabel, draft.FinalText, engineerName, draft.IsOverride);
 
     public IReadOnlyList<DescriptionEntry> GetHistory() => _history.GetAll();
+
+    /// <summary>
+    /// Descriptions already saved for the draft's Article_Name (and chosen variant, if it has one), to show as examples.
+    /// Newest first; each distinct description once.
+    /// </summary>
+    public HistoryExamples GetExamples(DescriptionDraft draft, int limit = 100)
+        => _history.GetExamples(draft.Article.Name, draft.Format?.VariantLabel ?? string.Empty, limit);
 }

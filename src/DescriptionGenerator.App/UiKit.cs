@@ -48,6 +48,62 @@ internal sealed class WrapLabel : Label
     }
 }
 
+/// <summary>
+/// One example in a tinted block, with an optional smaller grey line beneath it. It measures its own wrapped text and
+/// sets its own height, so it stays correct however the panels around it are laid out (nested auto-sizing panels did
+/// not always regrow when a line wrapped, which cut the last line off).
+/// </summary>
+internal sealed class ExampleBlock : Control
+{
+    private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.Left | TextFormatFlags.Top;
+    private readonly string _text;
+    private readonly string? _meta;
+
+    public ExampleBlock(string text, string? meta)
+    {
+        _text = text;
+        _meta = meta;
+        Dock = DockStyle.Top;
+        BackColor = Theme.NavyTint;
+        ForeColor = Theme.TextPrimary;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+
+    private int PadX => UiKit.Px(this, 10);
+    private int PadY => UiKit.Px(this, 8);
+    private int MetaGap => UiKit.Px(this, 3);
+
+    private Size Measure(string text, Font font)
+        => TextRenderer.MeasureText(text, font, new Size(Math.Max(20, Width - 2 * PadX), int.MaxValue), Flags);
+
+    private int WantedHeight()
+    {
+        var height = 2 * PadY + Measure(_text, Theme.Base).Height;
+        if (_meta is not null)
+            height += MetaGap + Measure(_meta, Theme.Small).Height;
+        return height;
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        var wanted = WantedHeight();
+        if (Height != wanted)
+            Height = wanted;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(BackColor);
+        var textHeight = Measure(_text, Theme.Base).Height;
+        var width = Math.Max(20, Width - 2 * PadX);
+        TextRenderer.DrawText(e.Graphics, _text, Theme.Base, new Rectangle(PadX, PadY, width, textHeight), Theme.TextPrimary, Flags);
+        if (_meta is not null)
+            TextRenderer.DrawText(e.Graphics, _meta, Theme.Small, new Rectangle(PadX, PadY + textHeight + MetaGap, width, Height), Theme.TextSecondary, Flags);
+    }
+}
+
 /// <summary>Shared, brand-styled building blocks used by every view (same look as the Tooling Part Number Generator).</summary>
 internal static class UiKit
 {
@@ -96,9 +152,18 @@ internal static class UiKit
         Cursor = Cursors.Hand,
     };
 
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int MK_LBUTTON = 0x0001;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
     /// <summary>
     /// Wraps an input in a visible navy outline so it reads clearly as a distinct field. ComboBox/TextBox have no
     /// border-color property, so the outline is hand-painted on a wrapper panel (same technique CreateCard uses).
+    /// The whole outlined area is clickable: the padding between the outline and the input is not part of the input
+    /// itself, so a click there is handed on to it (text boxes get the caret where the click landed, drop-downs open).
     /// </summary>
     public static Panel CreateFieldBox(Control inner)
     {
@@ -114,7 +179,56 @@ internal static class UiKit
             e.Graphics.DrawRectangle(pen, 1, 1, box.Width - 3, box.Height - 3);
         };
         box.Controls.Add(inner);
+
+        if (inner is TextBox)
+            box.Cursor = Cursors.IBeam;
+        box.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                PassClickToTextInput(box, e.Location);
+        };
+        // A drop-down is opened on release so the button-up that finishes this click cannot close it again.
+        box.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left && box.ClientRectangle.Contains(e.Location))
+                OpenDropDownInside(box);
+        };
         return box;
+    }
+
+    /// <summary>
+    /// Focuses the text box inside <paramref name="box"/> and places the caret as if the click had landed on the
+    /// text box itself (a click left/right of the text lands at its start/end, above/below it on the nearest line).
+    /// </summary>
+    private static void PassClickToTextInput(Control box, Point clickInBox)
+    {
+        foreach (Control child in box.Controls)
+        {
+            if (child is not TextBoxBase text || !text.Visible || !text.Enabled || !text.TabStop)
+                continue;
+
+            text.Focus();
+            var inText = text.PointToClient(box.PointToScreen(clickInBox));
+            var x = Math.Clamp(inText.X, 1, Math.Max(1, text.ClientSize.Width - 2));
+            var y = Math.Clamp(inText.Y, 1, Math.Max(1, text.ClientSize.Height - 2));
+            var position = (IntPtr)((y << 16) | (x & 0xFFFF));
+            SendMessage(text.Handle, WM_LBUTTONDOWN, (IntPtr)MK_LBUTTON, position);
+            SendMessage(text.Handle, WM_LBUTTONUP, IntPtr.Zero, position);
+            return;
+        }
+    }
+
+    private static void OpenDropDownInside(Control box)
+    {
+        foreach (Control child in box.Controls)
+        {
+            if (child is ComboBox { Visible: true, Enabled: true } combo)
+            {
+                combo.Focus();
+                combo.DroppedDown = true;
+                return;
+            }
+        }
     }
 
     /// <summary>A borderless single-line text box sized to sit inside <see cref="CreateFieldBox"/>.</summary>

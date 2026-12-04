@@ -11,7 +11,15 @@ public enum SpanKind
     Value,
     /// <summary>A required variable that has not been filled in yet, shown as its [NAME].</summary>
     Missing,
+    /// <summary>A value the engineer typed that is not acceptable (for example text in a number-only variable).</summary>
+    Invalid,
 }
+
+/// <summary>What the template needs to know about one variable to render it right now.</summary>
+/// <param name="Text">The finished text for the variable (a number already joined to its unit, for example), or blank.</param>
+/// <param name="IsOptional">Whether a blank value is allowed (and the variable simply dropped).</param>
+/// <param name="IsInvalid">True when <paramref name="Text"/> is something the engineer typed that must be corrected.</param>
+public readonly record struct VariableInput(string? Text, bool IsOptional, bool IsInvalid = false);
 
 public readonly record struct DescriptionSpan(string Text, SpanKind Kind);
 
@@ -111,10 +119,21 @@ public sealed class DescriptionTemplate
     }
 
     /// <summary>
-    /// Builds the description from the current values. <paramref name="getValue"/> is called with each
-    /// variable's name and may return null/blank for "not filled in".
+    /// Builds the description from the current values, treating each variable as optional or required exactly as
+    /// the format's own notation says. <paramref name="getValue"/> may return null/blank for "not filled in".
     /// </summary>
     public IReadOnlyList<DescriptionSpan> Render(Func<string, string?> getValue)
+        => RenderEntries(name => new VariableInput(getValue(name), NotationIsOptional(name)));
+
+    /// <summary>True when every variable the format's own notation calls required has a non-blank value.</summary>
+    public bool IsComplete(Func<string, string?> getValue)
+        => AreEntriesComplete(name => new VariableInput(getValue(name), NotationIsOptional(name)));
+
+    /// <summary>
+    /// Builds the description when the caller decides for itself what each variable currently contributes - used by
+    /// the app, where the Variables sheet (not just the format's notation) says what is required and how numbers are written.
+    /// </summary>
+    public IReadOnlyList<DescriptionSpan> RenderEntries(Func<string, VariableInput> getInput)
     {
         var raw = new List<DescriptionSpan>();
         foreach (var part in _parts)
@@ -125,10 +144,11 @@ public sealed class DescriptionTemplate
                     raw.Add(new DescriptionSpan(text.Text, SpanKind.Text));
                     break;
                 case VariablePart variable:
-                    var value = Clean(getValue(variable.Name));
+                    var input = getInput(variable.Name);
+                    var value = Clean(input.Text);
                     if (value.Length > 0)
-                        raw.Add(new DescriptionSpan(value, SpanKind.Value));
-                    else if (!variable.IsOptional)
+                        raw.Add(new DescriptionSpan(value, input.IsInvalid ? SpanKind.Invalid : SpanKind.Value));
+                    else if (!input.IsOptional)
                         raw.Add(new DescriptionSpan($"[{variable.Name}]", SpanKind.Missing));
                     break;
             }
@@ -136,9 +156,64 @@ public sealed class DescriptionTemplate
         return NormalizeSpacing(raw);
     }
 
-    /// <summary>True when every required variable has a non-blank value.</summary>
-    public bool IsComplete(Func<string, string?> getValue)
-        => Variables.All(v => v.IsOptional || Clean(getValue(v.Name)).Length > 0);
+    /// <summary>True when no entry is invalid and every non-optional variable has a value.</summary>
+    public bool AreEntriesComplete(Func<string, VariableInput> getInput)
+    {
+        foreach (var variable in Variables)
+        {
+            var input = getInput(variable.Name);
+            if (input.IsInvalid || (!input.IsOptional && Clean(input.Text).Length == 0))
+                return false;
+        }
+        return true;
+    }
+
+    private bool NotationIsOptional(string name)
+        => Variables.FirstOrDefault(v => KeyOf(v.Name) == KeyOf(name))?.IsOptional ?? false;
+
+    /// <summary>
+    /// The format as text, with each variable written as <c>[NAME]</c> (required) or <c>[OPT. NAME]</c> (optional)
+    /// according to <paramref name="isOptional"/> - so what is displayed always matches how the variable really behaves.
+    /// </summary>
+    public string ToNotation(Func<string, bool> isOptional)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var part in _parts)
+        {
+            switch (part)
+            {
+                case TextPart literal:
+                    text.Append(literal.Text);
+                    break;
+                case VariablePart variable:
+                    text.Append(isOptional(variable.Name) ? $"[OPT. {variable.Name}]" : $"[{variable.Name}]");
+                    break;
+            }
+        }
+        return Clean(text.ToString());
+    }
+
+    /// <summary>
+    /// A copy of this template with extra optional variables added at the end, in the order given. Used for variables
+    /// listed on the Variables sheet that no format places: they still appear, at the end, until the maintainer places them.
+    /// Names already in the template are skipped.
+    /// </summary>
+    public DescriptionTemplate WithVariablesAppended(IEnumerable<string> names)
+    {
+        var parts = new List<Part>(_parts);
+        var known = Variables.Select(v => KeyOf(v.Name)).ToHashSet();
+        var appended = new System.Text.StringBuilder();
+        foreach (var raw in names)
+        {
+            var name = Clean(raw);
+            if (name.Length == 0 || !known.Add(KeyOf(name)))
+                continue;
+            parts.Add(new TextPart(" "));
+            parts.Add(new VariablePart(name, IsOptional: true));
+            appended.Append($" [OPT. {name}]");
+        }
+        return new DescriptionTemplate(Source + appended, parts, [.. Problems]);
+    }
 
     public static string Flatten(IEnumerable<DescriptionSpan> spans) => string.Concat(spans.Select(s => s.Text));
 

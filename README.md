@@ -12,9 +12,9 @@ the finished description updates live above the boxes. Required variables that
 are still empty show as red `[PLACEHOLDERS]` and keep **Save and Copy
 Description** greyed out; optional variables left blank simply disappear from the
 description. **Save and Copy Description** puts the text on the clipboard and
-records it in a **History** tab backed by a SQLite database file. A **Master
-override** checkbox gives full free-text control when the generated format does
-not fit the part.
+records it in a **History** tab backed by a SQLite database file. An **Override
+Text** checkbox, right under the description field, gives full free-text control
+when the generated format does not fit the part.
 
 Built with C# / WinForms and SQLite, in the same style as the Tooling Part Number
 Generator (Fischer branding, flat card layout, navy/red outlines, self-contained
@@ -25,7 +25,10 @@ to be installed on the Windows PC that runs it.**
 
 - **Generate Description** - the two-step flow above. Step 1 is Article_Name +
   Engineer Name; step 2 shows the live description, the format, the entry boxes
-  (each with the help text from your list), and examples.
+  (each with the help text from your list; Tab moves to the next box), and the
+  **Examples** - the ones written in your list, followed by the descriptions
+  engineers have already saved for that Article_Name (see **Examples and saved
+  history** below).
 - **History** - every saved description, newest first. Filter by Article_Name and
   by engineer (two independent checklists with Select All / Clear All, combined
   with AND), search the text, and copy any past description again.
@@ -91,8 +94,8 @@ inside the file itself.
 | `Article_Name` | The Windchill Article_Name, exactly as in the Windchill dropdown. |
 | `Enabled` | `Enabled` or `Disabled`. Only Enabled rows appear in the app's dropdown. (`TRUE/FALSE`, `Yes/No`, `1/0` also work.) |
 | `Variant` | Blank for a normal article - see **Variants** below. |
-| `Description_Format` | The format, written as described under **Format notation**. `TBD`, `N/A` or blank = "no format yet"; the engineer must use Master Override. |
-| `Examples` | Optional. One example per line (Alt+Enter in the cell). |
+| `Description_Format` | The format, written as described under **Format notation**. `TBD`, `N/A` or blank = "no format yet"; the engineer must use Override Text. |
+| `Examples` | Optional. One example per line (Alt+Enter in the cell). Shown to the engineer ahead of the descriptions already saved in History. |
 | `Comments` | Optional notes for you. Shown on the Article Names tab only. |
 
 ### Sheet `Variables` - one row per variable, per Article_Name
@@ -100,20 +103,46 @@ inside the file itself.
 | Column | Meaning |
 | --- | --- |
 | `Article_Name` | Must match the Articles sheet. |
-| `Variable` | The name as written inside the brackets, **without** the `OPT.` prefix. Case is ignored. |
+| `Variable` | The name as written inside the brackets of the format. Case is ignored. |
+| `Required` | A **Yes / No dropdown - the on/off switch for "required".** Yes = the engineer must fill it in before the description can be saved. No = optional: blank is dropped from the description. Change it any time. Left blank, the format's old `[OPT. X]` shorthand decides (see **Format notation**). |
+| `Number_Required` | **Yes** = the engineer must enter a number (digits and an optional decimal point, such as `1.500` or `.175`; no letters, no unit). **No** or blank = free text. |
+| `Units` | Only used when `Number_Required` is Yes. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number with no unit. |
 | `Description` | Help text shown under that variable's entry box. |
+| `Variant` | Optional, rarely needed. Blank = the row applies to every variant. To make one variant differ, add a second row for the same variable with that variant's label (exactly as on the Articles sheet) and fill in only the cells that differ; blank cells are inherited from the general row. The shipped example: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required for STANDARD and MODIFIED but optional for CUSTOM. |
+
+Columns can be in any order and extra columns of your own are ignored; the app
+finds them by header name.
 
 ### Format notation
 
-Same notation as the original list:
-
-- `[TYPE]` - a **required** variable; the engineer must fill it in.
-- `[OPT. MISC]` - an **optional** variable; if left blank it is dropped.
+- `[TYPE]` - a variable. Whether it is required comes from its `Required` cell.
 - Anything outside brackets is **fixed text**, always included
   (e.g. `[INTERFACE A] TO [INTERFACE B]` always contains the word `TO`).
+- `[OPT. MISC]` - the original list's shorthand for "optional". It still works,
+  but **only when that variable's `Required` cell is blank**; if `Required` says
+  Yes or No, the column wins (and the Data check points out a format that says
+  `OPT.` while `Required` says Yes). The shipped workbook no longer uses `OPT.`
+  at all - every variable has an explicit `Required` value. The app's own format
+  line shows each variable as `[X]` or `[OPT. X]` according to what is really in
+  effect.
 
 The app joins everything with single spaces and removes the gap a blank optional
 variable would leave.
+
+### Adding or removing a variable
+
+The app builds the entry boxes from **both** sheets, so a variable is never
+silently lost:
+
+- **Add:** put `[NAME]` in the `Description_Format` where it should appear, and
+  add a `NAME` row on the Variables sheet (set `Required`, and the number/units
+  columns if it is a measurement).
+- **Remove:** delete `[NAME]` from the format and delete its Variables row.
+- A Variables row that **no format places** is still offered, as an optional box
+  at the **end** of the description (set `Required` to make it required), and the
+  Data check tells you to add `[NAME]` to the format to choose where it goes.
+- A `[NAME]` in the format with **no Variables row** still gets a box (required,
+  no help text), and the Data check tells you to add the row.
 
 ### Variants
 
@@ -122,33 +151,63 @@ When one Article_Name needs different formats depending on a choice (for example
 by Fischer vs. externally), add **one row per choice** on the Articles sheet with
 the same `Article_Name`, a different `Variant` label, and its own
 `Description_Format`. The engineer picks the variant first and then sees only that
-format's boxes. The Variables sheet is shared by Article_Name.
+format's boxes (and only that variant's saved examples). The Variables sheet is
+shared by Article_Name; use its `Variant` column only for the per-variant
+differences described above.
 
 ### Adding or changing an Article_Name
 
 1. Add or edit its row on the **Articles** sheet.
-2. Add one **Variables** row for each `[variable]` in its format.
+2. Add one **Variables** row for each `[variable]` in its format and set
+   `Required` (plus `Number_Required` / `Units` for measurements).
 3. Set **Enabled**.
 4. Save.
 
 ### Data check
 
 If a saved change has a mistake (a variable with no description, a bracket that is
-not closed, an Enabled article with no format, duplicate rows, ...), the app still
-loads everything it can, shows an amber notice on the Generate tab, and lists each
-problem on the **Article Names** tab under **Data check**. Problems are only
-reported for **Enabled** rows, so unfinished Disabled rows never nag you. If the
-file cannot be read at all (for example it is mid-save or corrupted), the app
-keeps using the last good copy and says so.
+not closed, an Enabled article with no format, duplicate rows, a Variables row no
+format places, an unknown Variant, ...), the app still loads everything it can,
+shows an amber notice on the Generate tab, and lists each problem on the **Article
+Names** tab under **Data check**. Problems are only reported for **Enabled**
+rows, so unfinished Disabled rows never nag you. If the file cannot be read at all
+(for example it is mid-save or corrupted), the app keeps using the last good copy
+and says so.
 
-### Master override
+### Override Text
 
-The **Master override** checkbox switches the preview into a plain text box that
-the engineer types into directly; the entry boxes are switched off. Turning it on
-starts from whatever has been built so far, so an engineer can tweak rather than
-retype. It is turned on automatically (and locked) for an Enabled Article_Name
-that has no usable format yet. Descriptions saved this way are marked
-**Override = Yes** in History.
+The **Override Text** checkbox sits directly under the `ART_NAME_COMPL` label, next
+to the field it changes. Turning it on switches the preview into a plain text box
+that the engineer types into directly (its outline turns red); the entry boxes are
+switched off. It starts from whatever has been built so far, so an engineer can
+tweak rather than retype. It is turned on automatically (and locked) for an
+Enabled Article_Name that has no usable format yet. Descriptions saved this way
+are marked **Override = Yes** in History.
+
+### Numbers and units
+
+A variable with `Number_Required` = Yes shows a number box and, if `Units` is
+filled in, a unit dropdown beside it. The description gets the number joined to
+the chosen unit (`1.500 in`, `10 mm`). Anything that is not a plain number is
+shown in red, with a note under the box, and keeps Save and Copy off until it is
+fixed. Only the single-measurement variables were set up this way in the shipped
+workbook (see **About the shipped list**); compound ones such as `L x W x H` or
+`CABLE RANGE` stay free text.
+
+### Examples and saved history
+
+The **Examples** card on the Generate screen lists, in order:
+
+1. the examples written on the Articles sheet (for the chosen variant), then
+2. **Saved so far for <Article_Name>** - the descriptions already saved in
+   History for that Article_Name (and, where there are variants, for the chosen
+   variant), newest first, each distinct description listed once, with who saved
+   it and when. Descriptions saved with Override Text are marked "custom text".
+   At most the newest 100 are shown, and the card says when there are more.
+
+It refreshes when a variant is chosen and right after each save. Nothing needs
+configuring - it simply fills up as engineers save descriptions. If the history
+database cannot be read, the card says so instead of failing.
 
 ## Engineer names
 
@@ -175,7 +234,7 @@ inside `app/` on first run. Table `Descriptions`:
 | `Description` | The saved Art_Name_Compl text. |
 | `EngineerName` | Who saved it. |
 | `CreatedAtUtc` | ISO-8601 UTC timestamp. |
-| `IsOverride` | 1 if Master Override was used, else 0. |
+| `IsOverride` | 1 if Override Text was used, else 0. |
 
 The description is saved first; it is only copied once the save has succeeded, and
 the banner says what actually happened. To inspect the file directly, any SQLite
@@ -227,6 +286,27 @@ variants). The conversion refuses to run if an Enabled article has a variable it
 cannot map to a description. Wording from the original list was carried over
 as-is, so the points below are still in the file for you to decide on.
 
+The Variables sheet's newer columns were filled in during conversion, and are
+yours to change (all are plain cells; `Required` and `Number_Required` are
+Yes/No dropdowns):
+
+- **`Required`** - set from the original `[OPT. ...]` marks, which were then
+  removed from the formats. Every variable has an explicit Yes or No. One
+  per-variant difference exists: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required
+  for STANDARD and MODIFIED but optional for CUSTOM (a second row with `Variant`
+  = `CLASS: CUSTOM (CUS)`).
+- **`Number_Required` + `Units`** - set to Yes with `Inch (in); Millimeter (mm)`
+  for the **eight single-measurement variables**: `BEARING` OD and ID,
+  `COIL MANDREL TOOL` MANDREL DIAMETER, and (all currently Disabled) `GAUGE` SIZE,
+  `RAIL` LENGTH, `SHAFT` DIAMETER and LENGTH, `THREADED INSERT` LENGTH.
+  Compound or mixed entries were deliberately left as free text because a single
+  number plus a unit cannot express them: `L x W x H`, `DIMENSIONS` (which can be
+  `Ø2.0 in` or `300 x 200 mm`), `CABLE RANGE`, `CLAMP` SIZE, `WIRE RANGE/DIE WIDTH`,
+  `SHUTOFF DIAMETER` (which can be `.175 in x2`), and so on. If you want any of
+  them as number + unit, it is a one-cell change (`Number_Required` = Yes and a
+  `Units` list) - but a compound value will then be rejected, so check the
+  examples first.
+
 ### Things worth reviewing in the source list
 
 - **HAND TOOL example vs. format.** The format is `[TYPE] [OPT. SUBTYPE]
@@ -258,19 +338,22 @@ has **not** been run on real Windows. What was done instead:
 
 - The app compiles with zero warnings/errors against the real WinForms reference
   assemblies.
-- The Core library has an xUnit suite (133 tests, all passing) covering the format
+- The Core library has an xUnit suite (201 tests, all passing) covering the format
   parser and renderer, the data-file loader and its Data check, the draft state
-  (required/optional/variants/override), engineer-file handling, the history
-  database, and a test that loads the real shipped workbook and checks that it is
-  clean and that a set of example descriptions from the original sheet render
-  exactly.
+  (required/optional/variants/override, the Required toggle, number and unit
+  entry), the variable-sync rules (adding or removing a variable on either sheet),
+  engineer-file
+  handling, the history database and its saved-examples query, and tests that load
+  the real shipped workbook and check that it is clean, that its Required and
+  number/unit settings are as intended, and that a set of example descriptions
+  from the original sheet render exactly.
 - The published `dist/win-x64` build was run under Wine (a Windows compatibility
   layer, not genuine Windows) with a virtual display, and driven end to end with
   scripted mouse/keyboard input while screenshotting each step: dropdowns, the
   variant picker (`CABLE SHUTOFF`), live substitution as values are typed,
   required/optional behaviour, the Save button enabling only when required boxes
   are filled, Save and Copy (the clipboard contents were read back and matched
-  exactly), the History tab and its rows, Master Override (saved with
+  exactly), the History tab and its rows, Override Text (saved with
   `IsOverride = 1`, confirmed by reading the SQLite file with an independent tool),
   and live reload (the workbook was edited while the app was running; the new
   Article_Name, the updated count, and the Data check message appeared without a
@@ -279,6 +362,21 @@ has **not** been run on real Windows. What was done instead:
   (taller default window, tighter spacing, and the window is now clamped to the
   screen's usable area so it can never open larger than the display), truncated
   timestamp/Override/Variant columns, and unpadded Data check text.
+- The later round of changes - clicking anywhere inside a field's outline, Tab
+  order, Override Text placement, number and unit fields, the Required switch,
+  variable sync and the saved-descriptions examples - was checked the same way
+  under Wine. Tab walked TYPE, OD number, OD unit, ID number, ID unit, MISC, then
+  Save and Copy, then Back. Clicks in the empty padding above and to the left of a
+  text box focused it and put the caret at the click (they used to do nothing),
+  and clicking the padding around a drop-down opened it. A unit chosen from the
+  dropdown ended up in the description and on the clipboard
+  (`BALL 1.5 in 10 mm SEALED`); text in a number box turned red with a note and
+  blocked Save; a saved description appeared under "Saved so far", filtered by the
+  chosen variant of `CABLE SHUTOFF`; and a Variables row added to the workbook
+  while the app was open appeared as a new, required box at the end of the
+  description (with the Data check pointing at it). Two real problems showed up
+  and were fixed: a wrapped example line being cut off, and choosing a format with
+  the arrow keys sending the Enter that closes the list into the first entry box.
 - Not verified: behaviour on real Windows (fonts, High-DPI scaling, the system
   clipboard), opening the generated `.xlsx` in real Microsoft Excel (it was
   written with openpyxl and read back with ExcelDataReader, not opened in Excel).
@@ -288,6 +386,6 @@ has **not** been run on real Windows. What was done instead:
 Please do a quick smoke test on a real Windows PC before relying on it: launch
 `DescriptionGenerator.exe`; generate a description for an article with optional
 variables and one with variants (`CABLE SHUTOFF`); paste the clipboard into
-Notepad; try Master Override; open **History**; then open
+Notepad; try Override Text; open **History**; then open
 `data/article_names.xlsx` in Excel, make an edit, save, and confirm the app picks
 it up.

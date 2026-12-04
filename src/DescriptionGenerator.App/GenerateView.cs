@@ -5,7 +5,7 @@ namespace DescriptionGenerator.App;
 /// <summary>
 /// The "Generate Description" tab. Two stages share one panel:
 /// 1) pick the Article_Name and your name, then Next;
-/// 2) fill in the variables (or use Master Override) with a live preview, then Save and Copy Description.
+/// 2) fill in the variables (or use Override Text) with a live preview, then Save and Copy Description.
 /// </summary>
 internal sealed class GenerateView : Panel
 {
@@ -40,6 +40,7 @@ internal sealed class GenerateView : Panel
     private Panel _variablesHost = null!;
     private Panel _examplesHost = null!;
     private CheckBox _overrideCheck = null!;
+    private readonly ToolTip _toolTip = new();
     private Button _backButton = null!;
     private Button _saveButton = null!;
     private Panel _resultBannerOuter = null!;
@@ -50,7 +51,10 @@ internal sealed class GenerateView : Panel
     private string _engineer = string.Empty;
     private string? _savedText;
     private bool _suppressEvents;
-    private readonly List<TextBox> _variableBoxes = [];
+    private bool _focusFirstWhenPickerCloses;
+    private readonly List<Control> _variableInputs = [];
+    private static readonly Font InvalidPreviewFont = new(Theme.Preview, FontStyle.Underline);
+    private const int MaxHistoryExamples = 100;
 
     public GenerateView(DescriptionService service)
     {
@@ -296,6 +300,15 @@ internal sealed class GenerateView : Panel
         stage.Controls.Add(resultBanner);
         stage.Controls.Add(topGap);
         stage.Controls.Add(previewCard);
+
+        // Tab order follows the screen: preview card (Override Text), the entry boxes, then Save and Back. Dock=Top/Bottom
+        // stacking reverses the order controls are added in, so the order is spelled out instead of left to the add order.
+        previewCard.TabIndex = 0;
+        body.TabIndex = 1;
+        resultBanner.TabIndex = 2;
+        actionBar.TabIndex = 3;
+        variablesCard.TabIndex = 0;
+        examplesCard.TabIndex = 1;
         return stage;
     }
 
@@ -330,7 +343,7 @@ internal sealed class GenerateView : Panel
         identityRow.Controls.Add(engineerCaption, 1, 0);
         identityRow.Controls.Add(_engineerValue, 2, 0);
 
-        // Row 1: the live Art_Name_Compl. The read-only preview and the Master Override editor share one cell.
+        // Row 1: the live Art_Name_Compl. The read-only preview and the Override Text editor share one cell.
         _previewBox = new RichTextBox
         {
             Dock = DockStyle.Fill,
@@ -363,7 +376,7 @@ internal sealed class GenerateView : Panel
         _previewField = UiKit.CreateFieldBox(_previewBox);
         _previewField.Padding = new Padding(12, 8, 12, 6);
         _previewField.Controls.Add(_overrideBox);
-        // The outline turns red while Master Override is on, so it is obvious the field is now free text.
+        // The outline turns red while Override Text is on, so it is obvious the field is now free text.
         _previewField.Paint += (_, e) =>
         {
             if (_draft is not { IsOverride: true })
@@ -383,7 +396,7 @@ internal sealed class GenerateView : Panel
 
         layout.Controls.Add(UiKit.CreateFieldLabel("ARTICLE_NAME"), 0, 0);
         layout.Controls.Add(identityRow, 1, 0);
-        layout.Controls.Add(UiKit.CreateFieldLabel("ART_NAME_COMPL"), 0, 1);
+        layout.Controls.Add(BuildComplLabelCell(), 0, 1);
         layout.Controls.Add(_previewField, 1, 1);
         layout.Controls.Add(UiKit.CreateFieldLabel("FORMAT"), 0, 2);
         layout.Controls.Add(formatRow, 1, 2);
@@ -391,6 +404,34 @@ internal sealed class GenerateView : Panel
         card.Controls.Add(layout);
         card.Controls.Add(UiKit.CreateCardHeader("Description Preview"));
         return card;
+    }
+
+    /// <summary>The ART_NAME_COMPL caption with the Override Text switch directly beneath it, next to the field it changes.</summary>
+    private Panel BuildComplLabelCell()
+    {
+        var cell = new Panel { Dock = DockStyle.Fill };
+
+        var caption = UiKit.CreateFieldLabel("ART_NAME_COMPL");
+        caption.Dock = DockStyle.Top;
+        caption.Height = UiKit.Px(this, 30);
+
+        _overrideCheck = new CheckBox
+        {
+            Text = "Override Text",
+            AutoSize = true,
+            Font = Theme.BaseBold,
+            ForeColor = Theme.Navy,
+            Dock = DockStyle.Top,
+            Cursor = Cursors.Hand,
+            Padding = new Padding(2, 0, 0, 0),
+        };
+        _overrideCheck.CheckedChanged += (_, _) => OnOverrideToggled();
+        _toolTip.SetToolTip(_overrideCheck, "Turn on to type the Art_Name_Compl yourself instead of using the entry boxes.");
+
+        // Dock=Top stacks in reverse add order: the checkbox is added first so the caption ends up above it.
+        cell.Controls.Add(_overrideCheck);
+        cell.Controls.Add(caption);
+        return cell;
     }
 
     private Panel BuildVariablesCard()
@@ -402,6 +443,15 @@ internal sealed class GenerateView : Panel
         _formatPickerPanel = new Panel { Dock = DockStyle.Top, Height = 92, Visible = false, Padding = new Padding(20, 12, 20, 0) };
         _formatPicker = UiKit.CreateStyledCombo();
         _formatPicker.SelectedIndexChanged += (_, _) => OnFormatPicked();
+        _formatPicker.DropDownClosed += (_, _) =>
+        {
+            // Choosing with the arrow keys changes the selection while the list is still open; the Enter that closes the
+            // list must not land in the first entry box, so focus moves there only once the list has closed.
+            if (!_focusFirstWhenPickerCloses)
+                return;
+            _focusFirstWhenPickerCloses = false;
+            BeginInvoke(FocusFirstInput);
+        };
         var pickerField = UiKit.CreateFieldBox(_formatPicker);
         pickerField.Dock = DockStyle.Bottom;
         pickerField.Height = 46;
@@ -419,6 +469,8 @@ internal sealed class GenerateView : Panel
         card.Controls.Add(_variablesHost);
         card.Controls.Add(_formatPickerPanel);
         card.Controls.Add(UiKit.CreateCardHeader("Description Variables"));
+        _formatPickerPanel.TabIndex = 0;
+        _variablesHost.TabIndex = 1;
         return card;
     }
 
@@ -443,25 +495,17 @@ internal sealed class GenerateView : Panel
         _backButton.Margin = new Padding(0, 6, 16, 6);
         _backButton.Click += (_, _) => OnBackClicked();
 
-        _overrideCheck = new CheckBox
-        {
-            Text = "Master override - enter a custom description",
-            AutoSize = true,
-            Font = Theme.BaseBold,
-            ForeColor = Theme.Navy,
-            Anchor = AnchorStyles.Left,
-            Cursor = Cursors.Hand,
-        };
-        _overrideCheck.CheckedChanged += (_, _) => OnOverrideToggled();
-
         _saveButton = UiKit.CreatePrimaryButton("Save and Copy Description", 290);
         _saveButton.Margin = new Padding(16, 6, 0, 6);
         _saveButton.Click += (_, _) => OnSaveClicked();
         UiKit.SetPrimaryEnabled(_saveButton, false);
 
         bar.Controls.Add(_backButton, 0, 0);
-        bar.Controls.Add(_overrideCheck, 1, 0);
         bar.Controls.Add(_saveButton, 2, 0);
+
+        // After the last entry box, Tab lands on Save and Copy (the usual next step), then on Back.
+        _saveButton.TabIndex = 0;
+        _backButton.TabIndex = 1;
         return bar;
     }
 
@@ -540,7 +584,10 @@ internal sealed class GenerateView : Panel
         RebuildVariableRows();
         RebuildExamples();
         UpdatePreview();
-        FocusFirstInput();
+        if (_formatPicker.DroppedDown)
+            _focusFirstWhenPickerCloses = true;
+        else
+            FocusFirstInput();
     }
 
     private void RebuildVariableRows()
@@ -552,13 +599,13 @@ internal sealed class GenerateView : Panel
         foreach (Control old in _variablesHost.Controls)
             old.Dispose();
         _variablesHost.Controls.Clear();
-        _variableBoxes.Clear();
+        _variableInputs.Clear();
 
         var rows = new List<Control>();
         if (_draft.OverrideIsMandatory)
         {
             rows.Add(Spaced(MessageLabel("No description format has been defined for this Article_Name yet. " +
-                                         "Master override has been turned on so you can type the description yourself.")));
+                                         "Override Text has been turned on so you can type the description yourself.")));
         }
         else if (_draft.Variables.Count == 0)
         {
@@ -570,16 +617,20 @@ internal sealed class GenerateView : Panel
                 rows.Add(CreateVariableRow(variable));
         }
 
-        // Dock=Top stacks in reverse add order, so add last-to-first to display first-to-last.
+        // Dock=Top stacks in reverse add order, so add last-to-first to display first-to-last - and give each row its
+        // TabIndex explicitly, because the add order would otherwise make Tab walk the rows from the bottom up.
         for (var i = rows.Count - 1; i >= 0; i--)
+        {
+            rows[i].TabIndex = i;
             _variablesHost.Controls.Add(rows[i]);
+        }
 
         _variablesHost.Enabled = !_draft.IsOverride;
         _variablesHost.ResumeLayout(performLayout: true);
         _variablesHost.AutoScrollPosition = new Point(0, 0);
     }
 
-    private Control CreateVariableRow(TemplateVariable variable)
+    private Control CreateVariableRow(VariableSpec variable)
     {
         var row = new Panel
         {
@@ -601,10 +652,10 @@ internal sealed class GenerateView : Panel
         };
         var tag = new Label
         {
-            Text = variable.IsOptional ? "Optional" : "Required",
+            Text = (variable.IsOptional ? "Optional" : "Required") + (variable.IsNumeric ? " - number" : string.Empty),
             Dock = DockStyle.Right,
             AutoSize = false,
-            Width = UiKit.Px(this, 80),
+            Width = UiKit.Px(this, variable.IsNumeric ? 150 : 80),
             TextAlign = ContentAlignment.MiddleRight,
             Font = Theme.SmallBold,
             ForeColor = variable.IsOptional ? Theme.TextSecondary : Theme.BrandRed,
@@ -612,13 +663,33 @@ internal sealed class GenerateView : Panel
         header.Controls.Add(name);
         header.Controls.Add(tag);
 
+        // The line under the entry box: the variable's help text, or - while a number field holds something that is not
+        // a number - what to fix. It reuses one label so the row does not jump around while typing.
+        var help = _draft!.Article.GetVariableDescription(variable.Name);
+        var note = new WrapLabel
+        {
+            Dock = DockStyle.Top,
+            Font = Theme.Small,
+            Padding = new Padding(0, UiKit.Px(this, 5), 0, 0),
+        };
+        void RefreshNote()
+        {
+            var problem = _draft!.GetProblem(variable);
+            note.Text = problem ?? help ?? string.Empty;
+            note.ForeColor = problem is null ? Theme.TextSecondary : Theme.BrandRed;
+            note.Font = problem is null ? Theme.Small : Theme.SmallBold;
+            note.Visible = note.Text.Length > 0;
+        }
+        RefreshNote();
+
         var box = UiKit.CreateBorderlessTextBox();
-        box.Text = _draft!.GetValue(variable.Name);
+        box.Text = _draft.GetValue(variable.Name);
         box.TextChanged += (_, _) =>
         {
             if (_suppressEvents || _draft is null)
                 return;
             _draft.SetValue(variable.Name, box.Text);
+            RefreshNote();
             UpdatePreview();
         };
         box.KeyDown += (_, e) =>
@@ -628,38 +699,79 @@ internal sealed class GenerateView : Panel
             e.SuppressKeyPress = true;
             FocusNextInput(box);
         };
-        _variableBoxes.Add(box);
+        _variableInputs.Add(box);
 
         var field = UiKit.CreateFieldBox(box);
-        field.Dock = DockStyle.Top;
-        field.Height = UiKit.Px(this, 40);
         field.Padding = new Padding(10, UiKit.Px(this, 9), 10, 0);
+        box.TabIndex = 0;
+        field.TabIndex = 0;
 
-        row.Controls.Add(field);
-        row.Controls.Add(header);
-
-        var help = _draft.Article.GetVariableDescription(variable.Name);
-        if (help is not null)
+        Control entry;
+        if (variable.IsNumeric && variable.HasUnits)
         {
-            var helpLabel = new WrapLabel
+            // Number on the left, unit drop-down on the right - each in its own outlined field.
+            var unitBox = UiKit.CreateStyledCombo();
+            foreach (var unit in variable.Units)
+                unitBox.Items.Add(unit);
+            var chosen = _draft.GetUnit(variable);
+            unitBox.SelectedIndex = chosen is null ? 0 : Math.Max(0, variable.Units.ToList().IndexOf(chosen));
+            unitBox.SelectedIndexChanged += (_, _) =>
             {
-                Text = help,
-                Dock = DockStyle.Top,
-                Font = Theme.Small,
-                ForeColor = Theme.TextSecondary,
-                Padding = new Padding(0, UiKit.Px(this, 5), 0, 0),
+                if (_suppressEvents || _draft is null || unitBox.SelectedItem is not UnitOption unit)
+                    return;
+                _draft.SetUnit(variable.Name, unit);
+                UpdatePreview();
             };
-            // Added first so it sits below the entry box (reverse stacking).
-            row.Controls.Add(helpLabel);
-            row.Controls.SetChildIndex(helpLabel, 0);
+            unitBox.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Enter || unitBox.DroppedDown)
+                    return;
+                e.SuppressKeyPress = true;
+                FocusNextInput(unitBox);
+            };
+            _variableInputs.Add(unitBox);
+            unitBox.TabIndex = 0;
+
+            var unitField = UiKit.CreateFieldBox(unitBox);
+            unitField.Dock = DockStyle.Right;
+            unitField.Width = UiKit.Px(this, 210);
+            unitField.Padding = new Padding(10, UiKit.Px(this, 5), 10, UiKit.Px(this, 5));
+            unitField.TabIndex = 1;
+
+            var gap = new Panel { Dock = DockStyle.Right, Width = UiKit.Px(this, 12) };
+
+            var pair = new Panel { Dock = DockStyle.Top, Height = UiKit.Px(this, 40) };
+            field.Dock = DockStyle.Fill;
+            // Fill first, then the Right-docked pieces from the inside out (the last one added sits at the edge).
+            pair.Controls.Add(field);
+            pair.Controls.Add(gap);
+            pair.Controls.Add(unitField);
+            entry = pair;
         }
+        else
+        {
+            field.Dock = DockStyle.Top;
+            field.Height = UiKit.Px(this, 40);
+            entry = field;
+        }
+
+        // Dock=Top stacks in reverse add order: added last-to-first, so it reads header, entry, note.
+        row.Controls.Add(note);
+        row.Controls.Add(entry);
+        row.Controls.Add(header);
         return row;
     }
 
-    private void RebuildExamples()
+    /// <summary>
+    /// Fills the Examples card: the examples written in the article list, then - as descriptions get saved - what
+    /// engineers have already saved for this Article_Name (newest first), so a new description can follow an existing one.
+    /// </summary>
+    private void RebuildExamples(bool keepScroll = false)
     {
         if (_draft is null)
             return;
+
+        var scrolledTo = keepScroll ? -_examplesHost.AutoScrollPosition.Y : 0;
 
         _examplesHost.SuspendLayout();
         foreach (Control old in _examplesHost.Controls)
@@ -669,6 +781,18 @@ internal sealed class GenerateView : Panel
         var examples = _draft.Format is { } chosen
             ? chosen.Examples
             : _draft.AvailableFormats.SelectMany(f => f.Examples).ToList();
+
+        HistoryExamples saved;
+        string? historyError = null;
+        try
+        {
+            saved = _service.GetExamples(_draft, MaxHistoryExamples);
+        }
+        catch (Exception ex)
+        {
+            saved = HistoryExamples.None;
+            historyError = ex.Message;
+        }
 
         var rows = new List<Control>
         {
@@ -681,32 +805,62 @@ internal sealed class GenerateView : Panel
             }),
         };
 
-        if (examples.Count == 0)
+        if (examples.Count > 0)
         {
-            rows.Add(Spaced(MessageLabel("No examples have been added for this Article_Name yet.")));
-        }
-        else
-        {
+            rows.Add(Spaced(SectionTitle("From the article list"), gap: 6));
             foreach (var example in examples)
-            {
-                rows.Add(Spaced(new WrapLabel
-                {
-                    Text = example,
-                    Font = Theme.Base,
-                    ForeColor = Theme.TextPrimary,
-                    BackColor = Theme.NavyTint,
-                    Padding = new Padding(10, 8, 10, 8),
-                    Dock = DockStyle.Top,
-                }, gap: 8));
-            }
+                rows.Add(Spaced(new ExampleBlock(example, meta: null), gap: 8));
         }
 
+        if (historyError is not null)
+        {
+            rows.Add(Spaced(SectionTitle("Saved so far"), gap: 6));
+            rows.Add(Spaced(MessageLabel("The saved descriptions could not be read from the history database: " + historyError)));
+        }
+        else if (saved.Entries.Count > 0)
+        {
+            var scope = _draft.Format is { VariantLabel.Length: > 0 } variant ? $"{_draft.Article.Name} - {variant.VariantLabel}" : _draft.Article.Name;
+            rows.Add(Spaced(SectionTitle($"Saved so far for {scope}"), gap: 2));
+            var count = saved.TotalDistinct > saved.Entries.Count
+                ? $"Showing the newest {saved.Entries.Count} of {saved.TotalDistinct} different descriptions."
+                : saved.TotalDistinct == 1 ? "1 description." : $"{saved.TotalDistinct} different descriptions.";
+            rows.Add(Spaced(new WrapLabel { Text = count, Font = Theme.Small, ForeColor = Theme.TextSecondary }, gap: 6));
+            foreach (var entry in saved.Entries)
+                rows.Add(Spaced(new ExampleBlock($"{entry.ArticleName} {entry.Description}", HistoryMeta(entry)), gap: 8));
+        }
+
+        if (examples.Count == 0 && saved.Entries.Count == 0 && historyError is null)
+            rows.Add(Spaced(MessageLabel("No examples yet. Descriptions saved for this Article_Name will appear here.")));
+
+        // Dock=Top stacks in reverse add order, so add last-to-first to display first-to-last.
         for (var i = rows.Count - 1; i >= 0; i--)
+        {
+            rows[i].TabIndex = i;
             _examplesHost.Controls.Add(rows[i]);
+        }
 
         _examplesHost.ResumeLayout(performLayout: true);
-        _examplesHost.AutoScrollPosition = new Point(0, 0);
+        _examplesHost.AutoScrollPosition = new Point(0, scrolledTo);
     }
+
+    private static string HistoryMeta(DescriptionEntry entry)
+    {
+        var parts = new List<string>();
+        if (entry.EngineerName.Length > 0)
+            parts.Add(entry.EngineerName);
+        parts.Add(entry.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd"));
+        if (entry.IsOverride)
+            parts.Add("custom text");
+        return string.Join("  \u00B7  ", parts);
+    }
+
+    private static WrapLabel SectionTitle(string text) => new()
+    {
+        Text = text,
+        Font = Theme.BaseBold,
+        ForeColor = Theme.Navy,
+        Dock = DockStyle.Top,
+    };
 
     private static WrapLabel MessageLabel(string text) => new()
     {
@@ -737,17 +891,18 @@ internal sealed class GenerateView : Panel
             return;
         if (_draft.IsOverride)
             _overrideBox.Focus();
-        else if (_variableBoxes.Count > 0)
-            _variableBoxes[0].Focus();
+        else if (_variableInputs.Count > 0)
+            _variableInputs[0].Focus();
         else if (_formatPickerPanel.Visible)
             _formatPicker.Focus();
     }
 
-    private void FocusNextInput(TextBox current)
+    /// <summary>Enter in an entry box moves to the next one (like Tab); after the last it goes to Save and Copy if that is available.</summary>
+    private void FocusNextInput(Control current)
     {
-        var index = _variableBoxes.IndexOf(current);
-        if (index >= 0 && index + 1 < _variableBoxes.Count)
-            _variableBoxes[index + 1].Focus();
+        var index = _variableInputs.IndexOf(current);
+        if (index >= 0 && index + 1 < _variableInputs.Count)
+            _variableInputs[index + 1].Focus();
         else if (_saveButton.Enabled)
             _saveButton.Focus();
     }
@@ -767,14 +922,14 @@ internal sealed class GenerateView : Panel
         if (overriding)
         {
             length = DescriptionTemplate.Clean(_draft.OverrideText).Length;
-            _formatLine.Text = "Master override is on: type the description directly above. The entry boxes are switched off.";
+            _formatLine.Text = "Override Text is on: type the description directly above. The entry boxes are switched off.";
         }
         else
         {
             var spans = _draft.Render();
             RenderPreview(spans);
-            length = DescriptionTemplate.Clean(DescriptionTemplate.Flatten(spans.Where(s => s.Kind != SpanKind.Missing))).Length;
-            _formatLine.Text = _draft.Format?.FormatText ?? string.Empty;
+            length = DescriptionTemplate.Clean(DescriptionTemplate.Flatten(spans.Where(s => s.Kind is not (SpanKind.Missing or SpanKind.Invalid)))).Length;
+            _formatLine.Text = _draft.Format?.DisplayFormat ?? string.Empty;
         }
         _countLabel.Text = length == 1 ? "1 character" : $"{length} characters";
         _previewField.Invalidate();
@@ -789,7 +944,7 @@ internal sealed class GenerateView : Panel
             _savedText = null;
     }
 
-    /// <summary>Required-but-empty variables show as their red [NAME]; typed values are navy; fixed text is plain.</summary>
+    /// <summary>Required-but-empty variables show as their red [NAME]; typed values are navy; a number that is not a number is red and underlined; fixed text is plain.</summary>
     private void RenderPreview(IReadOnlyList<DescriptionSpan> spans)
     {
         _previewBox.SuspendLayout();
@@ -810,10 +965,10 @@ internal sealed class GenerateView : Panel
                 var color = span.Kind switch
                 {
                     SpanKind.Value => Theme.Navy,
-                    SpanKind.Missing => Theme.BrandRed,
+                    SpanKind.Missing or SpanKind.Invalid => Theme.BrandRed,
                     _ => Theme.TextPrimary,
                 };
-                AppendPreview(span.Text, color, Theme.Preview);
+                AppendPreview(span.Text, color, span.Kind == SpanKind.Invalid ? InvalidPreviewFont : Theme.Preview);
             }
         }
 
@@ -831,7 +986,7 @@ internal sealed class GenerateView : Panel
         _previewBox.AppendText(text);
     }
 
-    // ---- Master Override ---------------------------------------------------------------------------------
+    // ---- Override Text -----------------------------------------------------------------------------------
 
     private void OnOverrideToggled()
     {
@@ -914,6 +1069,7 @@ internal sealed class GenerateView : Panel
         var copied = UiKit.TryCopyToClipboard(entry.Description);
         ShowSavedBanner(entry.Description, copied);
         UpdatePreview();
+        RebuildExamples(keepScroll: true); // the description just saved now shows up under "Saved so far"
     }
 
     private void ShowSavedBanner(string text, bool copied)

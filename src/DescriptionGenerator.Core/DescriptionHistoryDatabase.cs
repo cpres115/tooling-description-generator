@@ -86,16 +86,58 @@ public sealed class DescriptionHistoryDatabase
         var results = new List<DescriptionEntry>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
-        {
-            results.Add(new DescriptionEntry(
-                reader.GetInt32(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4),
-                DateTime.Parse(reader.GetString(5), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime(),
-                reader.GetInt32(6) != 0));
-        }
+            results.Add(ReadEntry(reader));
         return results;
     }
+
+    /// <summary>
+    /// Descriptions already saved for an Article_Name, to show engineers as examples: newest first, each distinct
+    /// text once (the most recent save of it is the one shown), at most <paramref name="limit"/> of them.
+    /// <paramref name="variantLabel"/> narrows the list to one variant; pass blank for all of the Article_Name's descriptions.
+    /// </summary>
+    public HistoryExamples GetExamples(string articleName, string variantLabel, int limit)
+    {
+        using var connection = OpenConnection();
+
+        const string Filter = "ArticleName = $article COLLATE NOCASE AND ($variant = '' OR Variant = $variant COLLATE NOCASE)";
+
+        int total;
+        using (var count = connection.CreateCommand())
+        {
+            count.CommandText = $"SELECT COUNT(*) FROM (SELECT 1 FROM Descriptions WHERE {Filter} GROUP BY Description COLLATE NOCASE)";
+            count.Parameters.AddWithValue("$article", articleName);
+            count.Parameters.AddWithValue("$variant", variantLabel);
+            total = Convert.ToInt32((long)count.ExecuteScalar()!);
+        }
+        if (total == 0)
+            return HistoryExamples.None;
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"""
+            SELECT Id, ArticleName, Variant, Description, EngineerName, CreatedAtUtc, IsOverride
+            FROM Descriptions
+            WHERE Id IN (SELECT MAX(Id) FROM Descriptions WHERE {Filter} GROUP BY Description COLLATE NOCASE)
+            ORDER BY Id DESC
+            LIMIT $limit
+            """;
+        command.Parameters.AddWithValue("$article", articleName);
+        command.Parameters.AddWithValue("$variant", variantLabel);
+        command.Parameters.AddWithValue("$limit", Math.Max(limit, 1));
+
+        var entries = new List<DescriptionEntry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            entries.Add(ReadEntry(reader));
+        return new HistoryExamples(entries, total);
+    }
+
+    private static DescriptionEntry ReadEntry(SqliteDataReader reader) => new(
+        reader.GetInt32(0),
+        reader.GetString(1),
+        reader.GetString(2),
+        reader.GetString(3),
+        reader.GetString(4),
+        DateTime.Parse(reader.GetString(5), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime(),
+        reader.GetInt32(6) != 0);
 }

@@ -41,13 +41,13 @@ public static class ArticleCatalogLoader
             required: [Column("ARTICLENAME", "Article_Name"), Column("VARIABLE", "Variable"), Column("DESCRIPTION", "Description")]);
 
         var groups = ReadArticleRows(articlesTable, issues);
-        var variableDescriptions = ReadVariableRows(variablesTable, groups.Keys.ToHashSet(), issues);
+        var definitions = ReadVariableRows(variablesTable, groups.ToDictionary(g => g.Key, g => g.Value.Formats.Any(f => f.IsEnabled)), issues);
 
         var articles = new List<ArticleName>();
         foreach (var group in groups.Values)
         {
-            variableDescriptions.TryGetValue(group.Key, out var descriptions);
-            var article = new ArticleName(group.DisplayName, group.Formats, descriptions ?? new Dictionary<string, string>());
+            definitions.TryGetValue(group.Key, out var rows);
+            var article = new ArticleName(group.DisplayName, group.Formats, rows ?? []);
             Validate(article, issues);
             articles.Add(article);
         }
@@ -107,9 +107,15 @@ public static class ArticleCatalogLoader
 
     // ---- Variables sheet ---------------------------------------------------------------------------
 
-    private static Dictionary<string, Dictionary<string, string>> ReadVariableRows(Table table, HashSet<string> knownArticles, List<string> issues)
+    /// <summary>
+    /// Reads the Variables sheet. Besides Article_Name, Variable and Description it understands the optional columns
+    /// Required, Number_Required, Units and Variant; a column that is missing or a cell that is blank simply means "not set".
+    /// Problems in rows that belong to a Disabled article are not reported (those articles may be unfinished).
+    /// </summary>
+    private static Dictionary<string, List<VariableDefinition>> ReadVariableRows(Table table, Dictionary<string, bool> articleEnabled, List<string> issues)
     {
-        var result = new Dictionary<string, Dictionary<string, string>>();
+        var result = new Dictionary<string, List<VariableDefinition>>();
+        var seen = new HashSet<string>();
         for (var r = table.FirstDataRow; r < table.Rows.Count; r++)
         {
             var row = table.Rows[r];
@@ -125,18 +131,52 @@ public static class ArticleCatalogLoader
                 issues.Add($"Variables row {rowNumber}: both Article_Name and Variable are needed; this row is ignored.");
                 continue;
             }
-            if (!knownArticles.Contains(articleKey))
+            if (!articleEnabled.TryGetValue(articleKey, out var isEnabled))
             {
                 issues.Add($"Variables row {rowNumber}: \"{name}\" is not an Article_Name on the Articles sheet; this row is ignored.");
                 continue;
             }
 
-            if (!result.TryGetValue(articleKey, out var perArticle))
-                result[articleKey] = perArticle = new Dictionary<string, string>();
+            var variant = DescriptionTemplate.Clean(table.Get(row, "VARIANT"));
+            var where = variant.Length > 0 ? $"{name} / {variable} ({variant})" : $"{name} / {variable}";
+            void Report(string message)
+            {
+                if (isEnabled)
+                    issues.Add($"Variables row {rowNumber} ({where}): {message}");
+            }
 
-            var variableKey = DescriptionTemplate.KeyOf(variable);
-            if (!perArticle.TryAdd(variableKey, DescriptionTemplate.Clean(table.Get(row, "DESCRIPTION"))))
-                issues.Add($"Variables row {rowNumber}: {name} / {variable} is listed more than once; only the first is used.");
+            var required = ParseToggle(table.Get(row, "REQUIRED"), out var requiredRecognized);
+            if (!requiredRecognized)
+                Report($"the Required value \"{table.Get(row, "REQUIRED")}\" was not recognized, so it is treated as blank (the format's OPT. notation decides). Use Yes or No.");
+
+            var number = ParseToggle(table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC"), out var numberRecognized);
+            if (!numberRecognized)
+                Report($"the Number_Required value \"{table.Get(row, "NUMBERREQUIRED", "NUMBER", "FLOATREQUIRED", "FLOAT", "NUMERIC")}\" was not recognized, so a number is not required. Use Yes or No.");
+
+            var unitsText = table.Get(row, "UNITS", "UNIT");
+            var units = UnitOption.ParseList(unitsText, out var unitProblems);
+            foreach (var problem in unitProblems)
+                Report($"in Units, {problem}.");
+            if (units.Count > 0 && number != true)
+                Report("Units are listed but Number_Required is not Yes, so the units are ignored.");
+
+            // The same variable twice (for the same variant) is a copy-paste slip; the first row wins.
+            if (!seen.Add($"{articleKey}\u0001{DescriptionTemplate.KeyOf(variable)}\u0001{DescriptionTemplate.KeyOf(variant)}"))
+            {
+                Report("this variable is listed more than once; only the first row is used.");
+                continue;
+            }
+
+            if (!result.TryGetValue(articleKey, out var perArticle))
+                result[articleKey] = perArticle = [];
+            perArticle.Add(new VariableDefinition(
+                variable,
+                Description: DescriptionTemplate.Clean(table.Get(row, "DESCRIPTION")),
+                Required: required,
+                NumberRequired: number,
+                Units: units,
+                Variant: variant,
+                SourceRow: rowNumber));
         }
         return result;
     }
@@ -152,32 +192,53 @@ public static class ArticleCatalogLoader
         if (article.Formats.Count > 1 && article.Formats.Any(f => f.VariantLabel.Length == 0))
             issues.Add($"{article.Name}: it has several rows but some have no Variant label. Give every row a Variant label.");
 
-        var usedVariables = new HashSet<string>();
+        var appended = new List<string>();
         foreach (var format in enabled)
         {
             if (format.Template is null)
             {
                 var which = format.VariantLabel.Length > 0 ? $"{article.Name} ({format.VariantLabel})" : article.Name;
-                issues.Add($"{which} is Enabled but has no description format (found \"{format.FormatText}\"). Engineers can only use Master Override for it until a format is added.");
+                issues.Add($"{which} is Enabled but has no description format (found \"{format.FormatText}\"). Engineers can only use Override Text for it until a format is added.");
                 continue;
             }
 
             foreach (var problem in format.Template.Problems)
                 issues.Add($"{article.Name}: {problem}");
 
-            foreach (var variable in format.Template.Variables)
+            foreach (var variable in format.Variables)
             {
-                usedVariables.Add(DescriptionTemplate.KeyOf(variable.Name));
-                if (article.GetVariableDescription(variable.Name) is null)
+                if (variable.Description is null)
                     issues.Add($"{article.Name}: the variable [{variable.Name}] has no description on the Variables sheet.");
+
+                // The format says [OPT. X] but the Required column says Yes: the column wins, so tell the maintainer.
+                // (A variable the app appended is not in the written format, so there is nothing to disagree with.)
+                var written = format.Template.Variables.FirstOrDefault(v => DescriptionTemplate.KeyOf(v.Name) == DescriptionTemplate.KeyOf(variable.Name));
+                if (written is { IsOptional: true } && !variable.IsOptional)
+                    issues.Add($"{article.Name}: the format says [OPT. {variable.Name}] but Required is Yes on the Variables sheet. The Required column is used; remove \"OPT. \" from the format to match.");
             }
+
+            foreach (var name in format.AppendedVariables)
+                if (!appended.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    appended.Add(name);
         }
 
-        // Variables rows that no enabled format uses: usually a typo in either place.
-        foreach (var key in article.VariableKeys)
+        // Listed on the Variables sheet but placed by no format: the app still shows it (at the end) - say so.
+        foreach (var name in appended)
+            issues.Add($"{article.Name}: the variable \"{name}\" is on the Variables sheet but no format places it, so it was added to the end of the description. Add [{name}] to the format to choose where it goes.");
+
+        // A row for one variant that names a variable that variant's format does not use has no effect.
+        foreach (var definition in article.Definitions.Where(d => d.Variant.Length > 0))
         {
-            if (!usedVariables.Contains(key) && enabled.Any(f => f.Template is not null))
-                issues.Add($"{article.Name}: the Variables sheet describes \"{key}\", but no format for it uses that variable. (Check the spelling in the format.)");
+            var format = article.Formats.FirstOrDefault(f => DescriptionTemplate.KeyOf(f.VariantLabel) == DescriptionTemplate.KeyOf(definition.Variant));
+            if (format is null)
+            {
+                issues.Add($"Variables row {definition.SourceRow}: \"{definition.Variant}\" is not a Variant of {article.Name} on the Articles sheet, so this row has no effect.");
+            }
+            else if (format.IsEnabled && format.Template is not null
+                     && !format.Variables.Any(v => DescriptionTemplate.KeyOf(v.Name) == DescriptionTemplate.KeyOf(definition.Name)))
+            {
+                issues.Add($"Variables row {definition.SourceRow}: [{definition.Name}] is not part of the \"{definition.Variant}\" format of {article.Name}, so this row has no effect.");
+            }
         }
     }
 
@@ -252,6 +313,24 @@ public static class ArticleCatalogLoader
             default:
                 recognized = false;
                 return false;
+        }
+    }
+
+    /// <summary>A Yes/No toggle cell: true, false, or null when blank. <paramref name="recognized"/> is false for anything else.</summary>
+    private static bool? ParseToggle(string? text, out bool recognized)
+    {
+        recognized = true;
+        switch (DescriptionTemplate.Clean(text).ToUpperInvariant())
+        {
+            case "":
+                return null;
+            case "YES" or "Y" or "TRUE" or "1" or "X" or "ON" or "REQUIRED":
+                return true;
+            case "NO" or "N" or "FALSE" or "0" or "OFF" or "OPTIONAL":
+                return false;
+            default:
+                recognized = false;
+                return null;
         }
     }
 

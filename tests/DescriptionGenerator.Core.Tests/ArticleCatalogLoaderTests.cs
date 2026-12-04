@@ -186,11 +186,17 @@ public sealed class ArticleCatalogLoaderTests : TempFileTest
     }
 
     [Fact]
-    public void DataCheck_FlagsADescribedVariableThatNoFormatUses()
+    public void DataCheck_FlagsADescribedVariableThatNoFormatUses_AndStillOffersIt()
     {
         var path = Workbook([ArticleHeader, ["X", "Enabled", null, "[A]", null, null]], [VariableHeader, ["X", "A", "h"], ["X", "TYPO", "h"]]);
 
-        Assert.Contains(ArticleCatalogLoader.Load(path).Issues, i => i.Contains("TYPO"));
+        var catalog = ArticleCatalogLoader.Load(path);
+
+        Assert.Contains(catalog.Issues, i => i.Contains("TYPO") && i.Contains("added to the end"));
+        // It is not dropped: it appears after the placed variables, optional because nothing says it must be filled in.
+        var variables = catalog.Articles[0].Formats[0].Variables;
+        Assert.Equal(["A", "TYPO"], variables.Select(v => v.Name));
+        Assert.True(variables[1].IsOptional);
     }
 
     [Fact]
