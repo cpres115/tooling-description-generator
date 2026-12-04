@@ -66,9 +66,9 @@ servers:
 3. Download the **DescriptionGenerator-win-x64** artifact and unzip it on any
    Windows PC.
 
-> The workflow is a copy of the one used by the Part Number Generator, adapted
-> for this project's names. It has not been run yet on this repository - check
-> that the first run is green.
+> The workflow is adapted from the one used by the Part Number Generator. Its
+> first run on this repository (tests, publish, launcher assembly and artifact
+> upload) completed successfully.
 
 ## Editing the Article_Name list (the important part)
 
@@ -281,8 +281,9 @@ has **not** been run on real Windows. What was done instead:
   timestamp/Override/Variant columns, and unpadded Data check text.
 - Not verified: behaviour on real Windows (fonts, High-DPI scaling, the system
   clipboard), opening the generated `.xlsx` in real Microsoft Excel (it was
-  written with openpyxl and read back with ExcelDataReader, not opened in Excel),
-  and the GitHub Actions workflow (not yet run on this repository).
+  written with openpyxl and read back with ExcelDataReader, not opened in Excel).
+  (The GitHub Actions build, which runs the tests and produces the artifact on a
+  clean machine, passed.)
 
 Please do a quick smoke test on a real Windows PC before relying on it: launch
 `DescriptionGenerator.exe`; generate a description for an article with optional
