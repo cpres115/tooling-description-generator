@@ -1,0 +1,54 @@
+name: Build Windows App
+
+"on":
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run tests
+        run: dotnet test tests/DescriptionGenerator.Core.Tests/DescriptionGenerator.Core.Tests.csproj --configuration Release
+
+      - name: Publish self-contained win-x64 build
+        run: >
+          dotnet publish src/DescriptionGenerator.App/DescriptionGenerator.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -o dist/win-x64/app
+
+      - name: Assemble release folder (data/ and root launcher alongside app/)
+        run: |
+          cp -r data dist/win-x64/data
+
+          nuget_packages=$(dotnet nuget locals global-packages --list | sed -n 's/^global-packages: *//p')
+          apphost_template=$(find "$nuget_packages/microsoft.netcore.app.host.win-x64" -name apphost.exe | sort -V | tail -1)
+          if [ -z "$apphost_template" ]; then
+            echo "error: could not find the win-x64 apphost template in the NuGet cache." >&2
+            exit 1
+          fi
+
+          dotnet run --project tools/AppHostRewriter -- \
+            "$apphost_template" \
+            "dist/win-x64/DescriptionGenerator.exe" \
+            "app/DescriptionGenerator.dll" \
+            "dist/win-x64/app/DescriptionGenerator.exe"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DescriptionGenerator-win-x64
+          path: dist/win-x64
+          retention-days: 90

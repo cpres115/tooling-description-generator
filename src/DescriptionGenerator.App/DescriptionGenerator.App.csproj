@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DescriptionGenerator</AssemblyName>
+    <RootNamespace>DescriptionGenerator.App</RootNamespace>
+
+    <!-- net8.0-windows normally requires building on Windows; this allows
+         compiling/publishing the Windows-only WinForms target from Linux/macOS too. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <!-- Self-contained/RID are intentionally NOT set here - they're passed as publish.sh/publish.bat
+         arguments (RID win-x64, self contained true) so a plain `dotnet build`/`dotnet test` on any
+         OS doesn't require a Windows runtime pack. -->
+  </PropertyGroup>
+
+  <!-- Only takes effect once assets/fischer.ico exists (see assets/README.md) - until then
+       the app just uses the default WinForms icon. -->
+  <PropertyGroup Condition="Exists('..\..\assets\fischer.ico')">
+    <ApplicationIcon>..\..\assets\fischer.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DescriptionGenerator.Core\DescriptionGenerator.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Brand assets: copied alongside the .exe. fischer.ico and logo-header.png are generated from the
+       full-resolution Fo_red_white_RGB.png (which is NOT copied to output - it's only the source for
+       regenerating those two). See assets/README.md. -->
+  <ItemGroup Condition="Exists('..\..\assets\logo-header.png')">
+    <None Include="..\..\assets\logo-header.png" Link="assets\logo-header.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('..\..\assets\fischer.ico')">
+    <None Include="..\..\assets\fischer.ico" Link="assets\fischer.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Copied alongside the .exe for local `dotnet build`/`dotnet run` only (dev convenience).
+       Excluded from `dotnet publish` (CopyToPublishDirectory=Never) because the publish scripts place
+       data/ one level above the published app/ subfolder instead - see publish.sh/publish.bat and
+       MainForm.FindResourceRoot. -->
+  <ItemGroup>
+    <None Include="..\..\data\article_names.xlsx" Link="data\article_names.xlsx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="..\..\data\engineers.txt" Link="data\engineers.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+</Project>

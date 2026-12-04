@@ -1,0 +1,12 @@
+# SAMPLE DATA - replace these 8 lines with your real engineer names.
+# One name per line. Lines starting with # are ignored.
+# No rebuild needed - just edit and save; the app re-reads this file whenever it is opened
+# (and whenever you click "Reload list" on the Generate Description tab).
+John Smith
+Jane Doe
+Robert Johnson
+Emily Davis
+Michael Brown
+Sarah Wilson
+David Miller
+Jessica Taylor

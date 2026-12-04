@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Build-time only tool, not part of the shipped app - deliberately not in
+       PartNumberGenerator.sln, and not published anywhere. See Program.cs and
+       publish.sh/publish.bat for what this does and why it exists. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Microsoft.NET.HostModel (the library the .NET SDK itself uses to generate every
+       apphost.exe during a normal `dotnet publish`) isn't published as a current-version
+       NuGet package on nuget.org - only old 3.x/5.0-preview releases are. The SDK you
+       already have installed ships its own current copy as a plain implementation detail,
+       at this stable location relative to any SDK's own MSBuild path, so it's referenced
+       directly from there instead of via a stale NuGet version. -->
+  <ItemGroup>
+    <Reference Include="Microsoft.NET.HostModel">
+      <HintPath>$(MSBuildSDKsPath)/../Microsoft.NET.HostModel.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+</Project>

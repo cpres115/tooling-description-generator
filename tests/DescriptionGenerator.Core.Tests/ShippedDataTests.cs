@@ -1,0 +1,149 @@
+using DescriptionGenerator.Core;
+
+namespace DescriptionGenerator.Core.Tests;
+
+/// <summary>
+/// Loads the real data/article_names.xlsx that ships with the app. These tests guard the conversion of the
+/// original Excel list: the same Article_Names are enabled, the data check is clean, and filling in the
+/// variables reproduces the examples the original list gave.
+/// </summary>
+public sealed class ShippedDataTests
+{
+    private static readonly Lazy<ArticleCatalog> Catalog = new(() =>
+        ArticleCatalogLoader.Load(Path.Combine(AppContext.BaseDirectory, "data", "article_names.xlsx")));
+
+    private static readonly string[] ExpectedEnabled =
+    [
+        "ACTUATOR", "ADAPTOR", "ASSEMBLY FIXTURE", "BASE", "BEARING", "BLANK", "BRACKET", "CABLE SHUTOFF", "CAP",
+        "CLAMP", "COIL MANDREL TOOL", "CORD GRIP", "COVER", "CRIMP DIE", "CRIMP TOOL", "ENCLOSURE", "FACE PLATE",
+        "FITTING", "HAND TOOL",
+    ];
+
+    [Fact]
+    public void TheOriginal19EnabledArticleNamesAreEnabled_AndNothingElseIs()
+    {
+        Assert.Equal(ExpectedEnabled, Catalog.Value.EnabledArticles.Select(a => a.Name));
+    }
+
+    [Fact]
+    public void TheListKeepsEveryArticleName_EnabledOrNot()
+    {
+        Assert.Equal(126, Catalog.Value.Articles.Count);
+        Assert.Contains(Catalog.Value.Articles, a => a.Name == "BOLT" && !a.IsEnabled);
+        Assert.Contains(Catalog.Value.Articles, a => a.Name == "WIRE" && !a.IsEnabled);
+    }
+
+    [Fact]
+    public void TheDataCheckIsClean()
+    {
+        Assert.Empty(Catalog.Value.Issues);
+    }
+
+    [Fact]
+    public void EveryEnabledArticle_HasAFormat_AndHelpTextForEveryVariable()
+    {
+        foreach (var article in Catalog.Value.EnabledArticles)
+        {
+            foreach (var format in article.EnabledFormats)
+            {
+                Assert.True(format.HasTemplate, $"{article.Name} has no format");
+                foreach (var variable in format.Template!.Variables)
+                    Assert.False(string.IsNullOrEmpty(article.GetVariableDescription(variable.Name)), $"{article.Name} [{variable.Name}] has no help text");
+            }
+        }
+    }
+
+    [Fact]
+    public void CableShutoffAndCrimpDie_OfferTheirVariants()
+    {
+        var shutoff = Catalog.Value.EnabledArticles.Single(a => a.Name == "CABLE SHUTOFF");
+        var die = Catalog.Value.EnabledArticles.Single(a => a.Name == "CRIMP DIE");
+
+        Assert.Equal(["CLASS: STANDARD (STD)", "CLASS: MODIFIED (MOD)", "CLASS: CUSTOM (CUS)"], shutoff.EnabledFormats.Select(f => f.VariantLabel));
+        Assert.Equal(["DESIGNED/MANUFACTURED BY FISCHER", "DESIGNED/MANUFACTURED EXTERNALLY"], die.EnabledFormats.Select(f => f.VariantLabel));
+    }
+
+    [Fact]
+    public void Disabled_IncompleteArticles_KeepTheirNotesInComments()
+    {
+        var cavity = Catalog.Value.Articles.Single(a => a.Name == "CAVITY INSERT");
+
+        Assert.False(cavity.IsEnabled);
+        Assert.Contains("INCOMPLETE", cavity.Comments);
+        Assert.Contains("REPLACES CAVITY AND MOLD OF SHAPE", cavity.Comments);
+    }
+
+    [Fact]
+    public void TheProposedAdditionsStayDisabled_AndAreMarkedAsNotYetInWindchill()
+    {
+        foreach (var name in new[] { "CABLE", "FRAME", "GAUGE", "MOTOR", "PLATE", "PROBE", "RAIL", "SHAFT", "SWITCH", "THREADED INSERT", "WIRE" })
+        {
+            var article = Catalog.Value.Articles.Single(a => a.Name == name);
+            Assert.False(article.IsEnabled, name);
+            Assert.Contains("NOT IN CURRENT WINDCHILL LIST", article.Comments);
+        }
+    }
+
+    // The examples below are copied from the original Excel list (column E, "ARTICLE_NAME + ART_NAME_COMPL").
+    // Each row fills in the variables an engineer would type and expects exactly the example's text.
+    public static TheoryData<string, string?, string, string[]> OriginalExamples => new()
+    {
+        { "ACTUATOR", null, "ACTUATOR LINEAR PNEUMATIC 16 x 50 mm", ["TYPE=LINEAR", "DRIVE=PNEUMATIC", "MISC=16 x 50 mm"] },
+        { "ACTUATOR", null, "ACTUATOR ROTARY ELECTRIC 24 VDC", ["TYPE=ROTARY", "DRIVE=ELECTRIC", "MISC=24 VDC"] },
+        { "ADAPTOR", null, "ADAPTOR THREAD M8 TO 1/4-20", ["TYPE=THREAD", "INTERFACE A=M8", "INTERFACE B=1/4-20"] },
+        { "ADAPTOR", null, "ADAPTOR CONNECTOR M12 TO M8 CUS", ["TYPE=CONNECTOR", "INTERFACE A=M12", "INTERFACE B=M8", "CUSTOM=CUS"] },
+        { "ASSEMBLY FIXTURE", null, "ASSEMBLY FIXTURE SOLDERING A10-000-1234", ["USE CASE=SOLDERING", "APPLICATION=A10-000-1234"] },
+        { "BLANK", null, "BLANK MP11ZL08 XXX XXX Z1AS", ["APPLICATION=MP11ZL08 XXX XXX Z1AS"] },
+        { "BRACKET", null, "BRACKET SENSOR CUS 3DP", ["TYPE=SENSOR", "CUSTOM=CUS", "BUILD TYPE=3DP"] },
+        { "CABLE SHUTOFF", "CLASS: STANDARD (STD)", "CABLE SHUTOFF STD A 0.250 in", ["FOOTPRINT=A", "SHUTOFF DIAMETER=0.250 in"] },
+        { "CABLE SHUTOFF", "CLASS: MODIFIED (MOD)", "CABLE SHUTOFF MOD B DUAL EXIT .175 in x2", ["FOOTPRINT=B", "MODIFICATION=DUAL EXIT", "SHUTOFF DIAMETER=.175 in x2"] },
+        { "CABLE SHUTOFF", "CLASS: CUSTOM (CUS)", "CABLE SHUTOFF CUS A10-000-9999", ["PROJECT=A10-000-9999"] },
+        { "CAP", null, "CAP PROTECTIVE MINIMAX 08 PLUG", ["TYPE=PROTECTIVE", "FITS=MINIMAX 08", "MISC=PLUG"] },
+        { "CLAMP", null, "CLAMP TOGGLE 750 N HORIZONTAL", ["TYPE=TOGGLE", "SIZE=750 N", "MISC=HORIZONTAL"] },
+        { "CLAMP", null, "CLAMP CABLE 6.5 mm CUS 3DP", ["TYPE=CABLE", "SIZE=6.5 mm", "CUSTOM=CUS", "BUILD TYPE=3DP"] },
+        { "COIL MANDREL TOOL", null, "COIL MANDREL TOOL 0.375 in", ["MANDREL DIAMETER=0.375 in"] },
+        { "CORD GRIP", null, "CORD GRIP 4-8 mm", ["CABLE RANGE=4-8 mm"] },
+        { "COVER", null, "COVER 300 x 200 mm CUS MACH", ["DIMENSIONS=300 x 200 mm", "CUSTOM=CUS", "BUILD TYPE=MACH"] },
+        { "COVER", null, "COVER Ø2.0 in CUS 3DP", ["DIMENSIONS=Ø2.0 in", "CUSTOM=CUS", "BUILD TYPE=3DP"] },
+        { "CRIMP DIE", "DESIGNED/MANUFACTURED BY FISCHER", "CRIMP DIE FERRULE 8.15 mm HEX", ["TYPE=FERRULE", "WIRE RANGE/DIE WIDTH=8.15 mm", "PROFILE=HEX"] },
+        { "CRIMP DIE", "DESIGNED/MANUFACTURED EXTERNALLY", "CRIMP DIE DMC X132", ["MANUFACTURER=DMC", "MANUFACTURER PN=X132"] },
+        { "CRIMP TOOL", null, "CRIMP TOOL MIL-SPEC M22520/5-01", ["MANUFACTURER=MIL-SPEC", "MANUFACTURER PN=M22520/5-01"] },
+        { "FACE PLATE", null, "FACE PLATE TST-1001", ["APPLICATION=TST-1001"] },
+        { "FITTING", null, "FITTING 1/2 in MALE QUICK-DIS TO MALE NPTF", ["SIZE=1/2 in", "CONNECTION A=MALE QUICK-DIS", "CONNECTION B=MALE NPTF"] },
+        { "HAND TOOL", null, "HAND TOOL SCREWDRIVER PHILIPS NO.2", ["TYPE=SCREWDRIVER", "SUBTYPE=PHILIPS", "DRIVE/SIZE=NO.2"] },
+        { "ASSEMBLY FIXTURE", null, "ASSEMBLY FIXTURE CRIMPING PCB-000-123", ["USE CASE=CRIMPING", "APPLICATION=PCB-000-123"] },
+        { "BLANK", null, "BLANK A10-000-9999", ["APPLICATION=A10-000-9999"] },
+        { "COIL MANDREL TOOL", null, "COIL MANDREL TOOL 2 mm", ["MANDREL DIAMETER=2 mm"] },
+        // Deliberately NOT here: the original list's other HAND TOOL example, "HAND TOOL NEEDLE-NOSE PLIERS 6 in". It puts
+        // the subtype before the type, which contradicts the format ([TYPE] [OPT. SUBTYPE] ... gives "PLIERS NEEDLE-NOSE 6 in").
+        // That is an inconsistency in the original list to be resolved by its owner, not something to paper over here.
+    };
+
+    [Theory]
+    [MemberData(nameof(OriginalExamples))]
+    public void FillingInTheVariables_ReproducesTheOriginalListsExample(string articleName, string? variant, string expectedFullExample, string[] entries)
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == articleName);
+        var draft = new DescriptionDraft(article);
+        if (variant is not null)
+            draft.SelectFormat(article.EnabledFormats.Single(f => f.VariantLabel == variant));
+
+        foreach (var entry in entries)
+        {
+            var split = entry.IndexOf('=');
+            draft.SetValue(entry[..split], entry[(split + 1)..]);
+        }
+
+        Assert.True(draft.CanSave, $"{articleName}: not complete - preview is \"{draft.PreviewText}\"");
+        Assert.Equal(expectedFullExample, $"{articleName} {draft.FinalText}");
+    }
+
+    [Fact]
+    public void EveryExampleInTheFile_StartsWithItsOwnArticleName()
+    {
+        // The examples are shown as ARTICLE_NAME + ART_NAME_COMPL, so each must begin with its Article_Name.
+        foreach (var article in Catalog.Value.EnabledArticles)
+            foreach (var example in article.EnabledFormats.SelectMany(f => f.Examples))
+                Assert.StartsWith(article.Name + " ", example);
+    }
+}
