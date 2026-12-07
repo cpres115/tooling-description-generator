@@ -182,19 +182,19 @@ public sealed class ShippedDataTests
     }
 
     [Fact]
-    public void TheEightSingleMeasurementVariables_AreNumbersWithInchAndMillimeterUnits()
+    public void TheSixSingleMeasurementVariables_AreNumbersWithInchAndMillimeterUnits()
     {
         var expected = new[]
         {
-            ("BEARING", "OD"), ("BEARING", "ID"), ("COIL MANDREL TOOL", "MANDREL DIAMETER"), ("GAUGE", "SIZE"),
+            ("COIL MANDREL TOOL", "MANDREL DIAMETER"), ("GAUGE", "SIZE"),
             ("RAIL", "LENGTH"), ("SHAFT", "DIAMETER"), ("SHAFT", "LENGTH"), ("THREADED INSERT", "LENGTH"),
         };
 
-        var numeric = Catalog.Value.Articles
-            .SelectMany(a => a.Definitions.Where(d => d.Kind == VariableKind.Number).Select(d => (a.Name, d.Name)))
+        var withUnits = Catalog.Value.Articles
+            .SelectMany(a => a.Definitions.Where(d => d.Kind == VariableKind.Number && d.Units is { Count: > 0 }).Select(d => (a.Name, d.Name)))
             .OrderBy(x => x.Item1).ThenBy(x => x.Item2)
             .ToList();
-        Assert.Equal(expected.OrderBy(x => x.Item1).ThenBy(x => x.Item2), numeric);
+        Assert.Equal(expected.OrderBy(x => x.Item1).ThenBy(x => x.Item2), withUnits);
 
         foreach (var (article, variable) in expected)
         {
@@ -205,23 +205,34 @@ public sealed class ShippedDataTests
     }
 
     [Fact]
+    public void BearingsOdAndId_AreNumbersWithNoUnitOfTheirOwn_AndNothingElseIsANumberWithoutUnits()
+    {
+        var plainNumbers = Catalog.Value.Articles
+            .SelectMany(a => a.Definitions.Where(d => d.Kind == VariableKind.Number && d.Units is not { Count: > 0 }).Select(d => (a.Name, d.Name)))
+            .OrderBy(x => x.Item2)
+            .ToList();
+
+        Assert.Equal([("BEARING", "ID"), ("BEARING", "OD")], plainNumbers);
+    }
+
+    [Fact]
     public void ANumberVariable_TakesTheNumberAndTheChosenUnit_AndRejectsOtherText()
     {
-        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "COIL MANDREL TOOL");
         var draft = new DescriptionDraft(article);
         draft.SelectFormat(article.EnabledFormats[0]);
-        var od = draft.Variables.Single(v => v.Name == "OD");
+        var diameter = draft.Variables.Single(v => v.Name == "MANDREL DIAMETER");
 
-        draft.SetValue("TYPE", "BALL");
-        draft.SetValue("OD", "1.500");
-        draft.SetValue("ID", "10");
-        draft.SetUnit("ID", od.Units.Single(u => u.Symbol == "mm"));
-        Assert.Equal("BALL 1.500 in OD x 10 mm ID", draft.FinalText);
+        draft.SetValue("MANDREL DIAMETER", "0.375");
+        Assert.Equal("0.375 in", draft.FinalText); // inches is the first unit, so it is used unless another is picked
+
+        draft.SetUnit("MANDREL DIAMETER", diameter.Units.Single(u => u.Symbol == "mm"));
+        Assert.Equal("0.375 mm", draft.FinalText);
         Assert.True(draft.CanSave);
 
-        draft.SetValue("OD", "about 1.5");
+        draft.SetValue("MANDREL DIAMETER", "about 1.5");
         Assert.False(draft.CanSave);
-        Assert.NotNull(draft.GetProblem(od));
+        Assert.NotNull(draft.GetProblem(diameter));
     }
 
     [Fact]
@@ -278,46 +289,81 @@ public sealed class ShippedDataTests
         draft.SetValue("TYPE", "ball, sealed");
         draft.SetValue("OD", "1.500");
         draft.SetValue("ID", "10");
-        draft.SetUnit("ID", draft.Variables.Single(v => v.Name == "ID").Units.Single(u => u.Symbol == "mm"));
+        draft.SetValue("UNITS", "Millimeters");
         draft.SetValue("MISC", "ok");
 
-        // The units, the lowercase x between the measurements and the OD / ID labels come from the workbook and are not typed.
-        Assert.Equal("BALL, SEALED 1.500 in OD x 10 mm ID OK", draft.FinalText);
+        // The lowercase x between the measurements, the OD / ID labels and the unit come from the workbook and are not typed.
+        Assert.Equal("BALL, SEALED 1.500 OD x 10 ID (mm) OK", draft.FinalText);
     }
 
     [Fact]
-    public void TheBearingDescription_AddsTheUnitsAndTheOdAndIdLabelsByItself()
+    public void TheBearingDescription_WritesTheUnitOnce_AfterTheOdAndId()
     {
         var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
         var draft = new DescriptionDraft(article);
         draft.SelectFormat(article.EnabledFormats[0]);
 
-        Assert.Equal("[TYPE] [OD] x [ID] [OPT. MISC]", draft.Format!.DisplayFormat);
+        Assert.Equal("[TYPE] [OD] x [ID] [UNITS] [OPT. MISC]", draft.Format!.DisplayFormat);
+        Assert.Equal(["TYPE", "OD", "ID", "UNITS", "MISC"], draft.Variables.Select(v => v.Name));
         Assert.Equal("OD", draft.Variables.Single(v => v.Name == "OD").TextAfter);
         Assert.Equal("ID", draft.Variables.Single(v => v.Name == "ID").TextAfter);
 
-        // The engineer types the two numbers only (inches is the first unit, so it is what is used unless another is picked).
-        draft.SetValue("TYPE", "ball");
+        // The engineer types the type and the two numbers, then picks the unit. Nothing else is typed.
+        draft.SetValue("TYPE", "roller");
         draft.SetValue("OD", ".250");
         draft.SetValue("ID", ".120");
+        Assert.False(draft.CanSave); // the unit has to be picked
+        Assert.Equal("ROLLER .250 OD x .120 ID [UNITS]", draft.PreviewText);
 
-        Assert.Equal("BALL .250 in OD x .120 in ID", draft.FinalText);
+        draft.SetValue("UNITS", "Inches");
+        Assert.Equal("ROLLER .250 OD x .120 ID (in)", draft.FinalText);
+
+        draft.SetValue("UNITS", "Millimeters");
+        Assert.Equal("ROLLER .250 OD x .120 ID (mm)", draft.FinalText);
     }
 
     [Fact]
-    public void TheBearingExampleInTheFile_ShowsTheNewFormat()
+    public void TheBearingUnits_AreADropdownThatShowsInchesAndMillimeters_AndWritesTheUnitInBrackets()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var units = article.EnabledFormats[0].Variables.Single(v => v.Name == "UNITS");
+
+        Assert.Equal(VariableKind.Dropdown, units.Kind);
+        Assert.False(units.IsOptional);
+        Assert.Equal(["Inches", "Millimeters"], units.Choices.Select(c => c.Display));
+        Assert.Equal(["(in)", "(mm)"], units.Choices.Select(c => c.Text));
+    }
+
+    [Fact]
+    public void TheBearingMeasurements_CannotHaveAUnitTypedIn()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var draft = new DescriptionDraft(article);
+        draft.SelectFormat(article.EnabledFormats[0]);
+        draft.SetValue("OD", ".250 in");
+
+        Assert.NotNull(draft.GetProblem(draft.Variables.Single(v => v.Name == "OD")));
+    }
+
+    [Fact]
+    public void TheBearingExampleInTheFile_ShowsTheUnitAtTheEnd()
     {
         var bearing = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
 
-        Assert.Equal(["BEARING BALL .250 in OD x .120 in ID"], bearing.EnabledFormats[0].Examples);
+        Assert.Equal(["BEARING BALL .250 OD x .120 ID (in)"], bearing.EnabledFormats[0].Examples);
     }
 
     [Fact]
-    public void NoVariableIsADropdownYet_ButTheListsSheetIsRead()
+    public void TheOnlyDropdownInTheFile_IsBearingsUnits_AndTheOtherListsAreNotInUseYet()
     {
-        // The two lists on the Lists sheet are there to be switched on (Type = Dropdown, List = the list's name). Nothing uses
-        // them in the shipped file, because a dropdown offers only what is on its list and both lists in the source end in "ETC.".
-        Assert.DoesNotContain(Catalog.Value.Articles.SelectMany(a => a.Definitions), d => d.Kind == VariableKind.Dropdown);
+        // Bearing Type and Hand Tool Type are on the Lists sheet to be switched on (Type = Dropdown, List = the list's name).
+        // Nothing uses them in the shipped file, because a dropdown offers only what is on its list and both lists in the
+        // source end in "ETC.".
+        var dropdowns = Catalog.Value.Articles
+            .SelectMany(a => a.Definitions.Where(d => d.Kind == VariableKind.Dropdown).Select(d => (a.Name, d.Name, d.ListName)))
+            .ToList();
+
+        Assert.Equal([("BEARING", "UNITS", "Units")], dropdowns);
         Assert.Empty(Catalog.Value.Issues);
     }
 

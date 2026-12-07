@@ -105,11 +105,11 @@ itself), **Articles**, **Variables** and **Lists**.
 | `Article_Name` | Must match the Articles sheet. |
 | `Variable` | The name as written inside the brackets of the format. Case is ignored. |
 | `Required` | A **Yes / No dropdown - the on/off switch for "required".** Yes = the engineer must fill it in before the description can be saved. No = optional: blank is dropped from the description. Change it any time. Left blank, the format's old `[OPT. X]` shorthand decides (see **Format notation**). |
-| `Type` | What kind of entry the variable is - a dropdown with four choices (see **Variable types** below): **Text** (a free-text box; also what a blank cell means), **Number** (a number box with a unit dropdown), **Toggle** (a Yes / No switch that adds a fixed word when it is Yes) or **Dropdown** (a list of ready-made entries). |
-| `Units` | Only used when `Type` is Number. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number with no unit. |
+| `Type` | What kind of entry the variable is - a dropdown with four choices (see **Variable types** below): **Text** (a free-text box; also what a blank cell means), **Number** (a number box, with a unit dropdown if `Units` is filled in), **Toggle** (a Yes / No switch that adds a fixed word when it is Yes) or **Dropdown** (a list of ready-made entries). |
+| `Units` | Only used when `Type` is Number. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number box on its own, with no unit of its own; when a format has several numbers and the unit should be written only once, after the last of them, leave `Units` blank and add a separate Dropdown variable for the unit (see **Numbers and units**). |
 | `List` | Only used when `Type` is Dropdown. The name of a list on the **Lists** sheet (see below). |
 | `Text_If_Yes` | Only used when `Type` is Toggle. The text added to the description when the engineer switches the toggle to Yes - for example `CUS`. Every toggle has its own, so a future toggle can add a different word. |
-| `Text_After` | Optional, for Text, Number and Dropdown variables. Text the app writes straight after the variable's value **whenever it has one**, so the engineer never has to type it - for example `OD` on a Number variable gives `.250 in OD`. Nothing is written while the variable is blank. Written exactly as it appears in the cell. |
+| `Text_After` | Optional, for Text, Number and Dropdown variables. Text the app writes straight after the variable's value **whenever it has one**, so the engineer never has to type it - for example `OD` on a Number variable gives `.250 OD` (if that variable also has a `Units` dropdown, the unit sits between them: `.250 in OD`). Nothing is written while the variable is blank. Written exactly as it appears in the cell. |
 | `Description` | Help text shown under that variable's entry box. |
 | `Variant` | Optional, rarely needed. Blank = the row applies to every variant. To make one variant differ, add a second row for the same variable with that variant's label (exactly as on the Articles sheet) and fill in only the cells that differ; blank cells are inherited from the general row. The shipped example: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required for STANDARD and MODIFIED but optional for CUSTOM. |
 
@@ -125,9 +125,9 @@ Set the `Type` cell of a Variables row to one of these:
 | Type | What the engineer sees | What goes into the description |
 | --- | --- | --- |
 | `Text` (or blank) | A text box. | What was typed. |
-| `Number` | A number box (plain digits and an optional decimal point: `1.500`, `.175`) with a unit dropdown from `Units`. | The number, a space and the unit, e.g. `1.500 in`. |
+| `Number` | A number box (plain digits and an optional decimal point: `1.500`, `.175`), with a unit dropdown from `Units` when that cell is filled in. | The number and, when `Units` is filled in, a space and the chosen unit, e.g. `1.500 in`. With `Units` blank, just the number. |
 | `Toggle` | An on/off switch - a pill-shaped track with a round knob that slides right and turns navy - with "No" beside it, or "Yes - adds CUS" when on. **No** by default; click it or press Space to flip it (Tab reaches it, Enter moves on to the next box). | Nothing for No; the `Text_If_Yes` text for Yes, in the position where `[NAME]` sits in the format. |
-| `Dropdown` | A drop-down of the entries on the list named in `List`. It starts on a prompt ("Select..." when required, "(none)" when optional) and only listed entries can be chosen. | The chosen entry, exactly as it is written on the list. |
+| `Dropdown` | A drop-down of the entries on the list named in `List`. It starts on a prompt ("Select..." when required, "(none)" when optional) and only listed entries can be chosen. | The chosen entry's text: exactly as it is written on the list or, for an entry written `Shown => written`, the part after the arrow. |
 
 A **Toggle** is always optional - it needs no answer, because No is a complete
 answer - so its `Required` cell is ignored (the Data check says so if it is Yes).
@@ -144,15 +144,16 @@ Text).
 ### Sheet `Lists` - the entries of the Dropdown variables
 
 One list per **column**. The list's name is in the first filled-in row; the cells
-below it are its entries, one per cell, in the order the engineer sees them:
+below it are its entries, one per cell, in the order the engineer sees them. The
+shipped sheet looks like this:
 
-| Bearing Type | Hand Tool Type |
-| --- | --- |
-| BALL | SCREWDRIVER |
-| MOUNTED | HAMMER |
-| ROLLER | PLIERS |
-| SLEEVE | |
-| LINEAR | |
+| Units | Bearing Type | Hand Tool Type |
+| --- | --- | --- |
+| Inches => (in) | BALL | SCREWDRIVER |
+| Millimeters => (mm) | MOUNTED | HAMMER |
+| | ROLLER | PLIERS |
+| | SLEEVE | |
+| | LINEAR | |
 
 To use a list, set a variable's `Type` to Dropdown and type the list's name in its
 `List` cell (the `List` cell offers the names from the top of the Lists sheet; case
@@ -163,11 +164,26 @@ under the name. Blank cells are skipped, and an entry that is repeated is ignore
 no entries, the variable is shown as an ordinary text box instead, so nobody is
 left unable to finish a description, and the Data check tells you why.
 
-The two lists supplied come from the original help text for `BEARING` / `TYPE` and
-`HAND TOOL` / `TYPE`. **No variable uses them yet**: both help texts end in "ETC.",
-and a dropdown offers only what is on its list, so whether those variables should
-be dropdowns is your call. To switch one on, set its `Type` to `Dropdown` and its
-`List` to `Bearing Type` (or `Hand Tool Type`).
+**An entry can show one thing and write another.** Type it as `Shown => written`:
+the engineer picks `Shown` from the dropdown and the description gets `written`.
+That is how the `Units` list works - the engineer picks **Inches** or
+**Millimeters**, and `(in)` or `(mm)` goes into the description. The arrow can be
+typed as `=>` or `->` (more `=` or `-` before the `>` also works) or as an arrow
+character (`→`, `⇒`, `⟶`), with or without spaces around it. Only the first arrow in
+a cell counts, so the shown name cannot itself contain one. An entry **without** an
+arrow shows and writes the same text (as `BALL` does), so lists written before this
+notation existed keep working. Shown names must differ from each other (the first
+one wins and the Data check names the repeat); an entry with nothing before its
+arrow is skipped, and one with nothing after it is written as it is shown - the
+Data check reports both. The text after the arrow is written into the description
+exactly as typed (see **Capital letters and length**).
+
+The `Units` list is used by `BEARING` / `UNITS` (see **Numbers and units**). The
+other two lists come from the original help text for `BEARING` / `TYPE` and
+`HAND TOOL` / `TYPE`, and **no variable uses them yet**: both help texts end in
+"ETC.", and a dropdown offers only what is on its list, so whether those variables
+should be dropdowns is your call. To switch one on, set its `Type` to `Dropdown`
+and its `List` to `Bearing Type` (or `Hand Tool Type`).
 
 ### Format notation
 
@@ -175,7 +191,7 @@ be dropdowns is your call. To switch one on, set its `Type` to `Dropdown` and it
 - Anything outside brackets is **fixed text**, always included
   (e.g. `[INTERFACE A] TO [INTERFACE B]` always contains the word `TO`). It is
   written exactly as you type it in the format (see **Capital letters and
-  length**) - the shipped `BEARING` format uses a lowercase `x`: `[TYPE] [OD] x [ID] [OPT. MISC]`.
+  length**) - the shipped `BEARING` format uses a lowercase `x`: `[TYPE] [OD] x [ID] [UNITS] [MISC]`.
 - `[OPT. MISC]` - the original list's shorthand for "optional". It still works,
   but **only when that variable's `Required` cell is blank**; if `Required` says
   Yes or No, the column wins (and the Data check points out a format that says
@@ -228,7 +244,8 @@ differences described above.
 
 If a saved change has a mistake (a variable with no description, a bracket that is
 not closed, an Enabled article with no format, duplicate rows, a Variables row no
-format places, an unknown Variant, ...), the app still loads everything it can,
+format places, an unknown Variant, a Dropdown whose list is missing or empty, a list
+entry with nothing before or after its arrow, ...), the app still loads everything it can,
 shows an amber notice on the Generate tab, and lists each problem on the **Article
 Names** tab under **Data check**. Problems are only reported for **Enabled**
 rows, so unfinished Disabled rows never nag you. If the file cannot be read at all
@@ -247,22 +264,35 @@ are marked **Override = Yes** in History.
 
 ### Numbers and units
 
-A variable whose `Type` is Number shows a number box and, if `Units` is
-filled in, a unit dropdown beside it. The description gets the number joined to
-the chosen unit (`1.500 in`, `10 mm`). Anything that is not a plain number is
-shown in red, with a note under the box, and keeps Save and Copy off until it is
-fixed. Only the single-measurement variables were set up this way in the shipped
-workbook (see **About the shipped list**); compound ones such as `L x W x H` or
-`CABLE RANGE` stay free text.
+A variable whose `Type` is Number shows a number box. Anything that is not a plain
+number is shown in red, with a note under the box, and keeps Save and Copy off until
+it is fixed. There are two ways to deal with units, and the shipped workbook uses
+both:
 
-The units - and any label such as `OD` - are added by the app, so the engineer types
-only the number. `BEARING` shows how: its format is `[TYPE] [OD] x [ID] [OPT. MISC]`,
-`OD` and `ID` are Numbers with `Inch (in); Millimeter (mm)` and `Text_After` = `OD`
-/ `ID`, so typing `.250` and `.120` gives `BALL .250 in OD x .120 in ID`. Each
-measurement has its own unit dropdown (inches unless the engineer picks
-millimeters). Until a variable has a value its placeholder shows as just `[OD]`; the
-label appears together with the value, and a blank optional variable drops its label
-with it.
+**1. A unit dropdown beside each number.** Fill in the variable's `Units`
+(`Inch (in); Millimeter (mm)`). The description gets the number joined to the chosen
+unit (`1.500 in`, `10 mm`) - inches unless the engineer picks millimeters.
+`COIL MANDREL TOOL` / `MANDREL DIAMETER` works this way and gives `0.375 in`.
+
+**2. One unit, written once after the last number.** Leave `Units` blank on the
+numbers and add a separate **Dropdown** variable for the unit, placed after them in
+the format. `BEARING` is set up like this: its format is
+`[TYPE] [OD] x [ID] [UNITS] [MISC]`; `OD` and `ID` are Numbers with no `Units` and
+`Text_After` = `OD` / `ID`; and `UNITS` is a required Dropdown that uses the `Units`
+list (`Inches => (in)`, `Millimeters => (mm)`). The engineer types `.250` and `.120`,
+picks **Inches** (or **Millimeters**) in the UNITS box, and the description reads
+`ROLLER .250 OD x .120 ID (in)`. The UNITS box starts on "Select...", so a unit is
+never assumed: until one is picked the preview shows a red `[UNITS]` and Save and
+Copy stays off. The box sits right after ID, and MISC follows the unit. To give
+another article the same treatment, put `[UNITS]` (or any name you like) after its
+numbers in the format, add a Variables row for it (`Type` = Dropdown, `List` =
+Units) and leave the numbers' `Units` cells blank. For a unit written without
+brackets (`.500 x 6.00 in`), add a second list such as `Inches => in`,
+`Millimeters => mm` and point that row at it.
+
+Labels such as `OD` come from `Text_After`, so the engineer never types them. Until a
+variable has a value its placeholder shows as just `[OD]`; the label appears
+together with the value, and a blank optional variable drops its label with it.
 
 ### Capital letters and length
 
@@ -271,9 +301,9 @@ with it.
   all get the capitalized text. **Text that comes from the workbook is written
   exactly as it appears there**, so the case is yours to decide: a number's unit
   from the `Units` column (`1.500 in`), the fixed text of a format (the `x` in
-  `[OD] x [ID]`), a toggle's `Text_If_Yes`, the entries of a Dropdown list, and
-  `Text_After`. Everything shipped is already in capitals except the units and that
-  `x`. Two consequences to be aware of: a unit typed by hand into a free-text
+  `[OD] x [ID]`), a toggle's `Text_If_Yes`, the text a Dropdown entry writes (the `(in)` of
+  `Inches => (in)`), and `Text_After`. Everything shipped is already in capitals
+  except the units (`in`, `mm`, `(in)`, `(mm)`) and that `x`. Two consequences to be aware of: a unit typed by hand into a free-text
   variable becomes a capital too (`300 X 200 MM`), and the Greek letter `µ` is left
   as it is rather than being turned into `Μ`. In **Override Text**, text that was
   seeded from the entry boxes stays as it was, and anything the engineer types or
@@ -391,9 +421,11 @@ Text/Number/Toggle/Dropdown dropdown and `List` offers the names on the Lists sh
   for STANDARD and MODIFIED but optional for CUSTOM (a second row with `Variant`
   = `CLASS: CUSTOM (CUS)`).
 - **`Type` = Number + `Units`** - `Number` with `Inch (in); Millimeter (mm)`
-  for the **eight single-measurement variables**: `BEARING` OD and ID,
-  `COIL MANDREL TOOL` MANDREL DIAMETER, and (all currently Disabled) `GAUGE` SIZE,
-  `RAIL` LENGTH, `SHAFT` DIAMETER and LENGTH, `THREADED INSERT` LENGTH.
+  for the **six single-measurement variables**: `COIL MANDREL TOOL` MANDREL
+  DIAMETER and (all currently Disabled) `GAUGE` SIZE, `RAIL` LENGTH, `SHAFT`
+  DIAMETER and LENGTH, `THREADED INSERT` LENGTH. `BEARING`'s two measurements use
+  the other pattern: `Number` with no `Units`, and one `UNITS` dropdown after them
+  (see **Numbers and units**).
   Compound or mixed entries were deliberately left as free text because a single
   number plus a unit cannot express them: `L x W x H`, `DIMENSIONS` (which can be
   `Ø2.0 in` or `300 x 200 mm`), `CABLE RANGE`, `CLAMP` SIZE, `WIRE RANGE/DIE WIDTH`,
@@ -403,13 +435,17 @@ Text/Number/Toggle/Dropdown dropdown and `List` offers the names on the Lists sh
   examples first.
 - **`Type` = Toggle + `Text_If_Yes`** - the nine `CUSTOM` variables, each adding
   `CUS`. Every other variable is `Text`.
-- **`Text_After`** - `OD` on `BEARING` / `OD` and `ID` on `BEARING` / `ID`, with the
-  `BEARING` format changed from `[TYPE] [OD] [ID] [OPT. MISC]` to `[TYPE] [OD] x [ID]
-  [OPT. MISC]` so it reads `.250 in OD x .120 in ID`. `BEARING` also gained one
-  example, `BEARING BALL .250 in OD x .120 in ID` (BALL is from the original help
-  text for `TYPE`); it had none.
-- **`Lists`** - `Bearing Type` and `Hand Tool Type`, unused until you set a
-  variable's `Type` to Dropdown (see **Sheet `Lists`**).
+- **`Text_After` and `UNITS`** - `OD` on `BEARING` / `OD` and `ID` on `BEARING` /
+  `ID`; the `BEARING` format changed from `[TYPE] [OD] [ID] [OPT. MISC]` to
+  `[TYPE] [OD] x [ID] [UNITS] [MISC]`, with a new required `UNITS` row (a Dropdown
+  using the `Units` list) between `ID` and `MISC`, so it reads
+  `.250 OD x .120 ID (in)`. `BEARING` also gained one example,
+  `BEARING BALL .250 OD x .120 ID (in)` (BALL is from the original help text for
+  `TYPE`); it had none. The help text under `OD` and `ID` now says they take a
+  number only.
+- **`Lists`** - `Units` (`Inches => (in)`, `Millimeters => (mm)`; used by
+  `BEARING` / `UNITS`), plus `Bearing Type` and `Hand Tool Type`, unused until you
+  set a variable's `Type` to Dropdown (see **Sheet `Lists`**).
 - **Examples text was left as written.** The `Examples` cells on the Articles sheet
   (and the example lines in the source list) still contain lowercase text such as
   `8.15 mm` or `300 x 200 mm`. The app shows them as written; descriptions it
@@ -446,17 +482,18 @@ has **not** been run on real Windows. What was done instead:
 
 - The app compiles with zero warnings/errors against the real WinForms reference
   assemblies.
-- The Core library has an xUnit suite (289 tests, all passing) covering the format
+- The Core library has an xUnit suite (314 tests, all passing) covering the format
   parser and renderer, the data-file loader and its Data check, the draft state
   (required/optional/variants/override, the Required toggle, number and unit
   entry, the Yes/No toggles and their `Text_If_Yes`, the Dropdown type and the
-  Lists sheet, `Text_After`, the capitals rule and which text it leaves alone, the
+  Lists sheet (including entries that show one thing and write another), one
+  shared units dropdown after several numbers, `Text_After`, the capitals rule and which text it leaves alone, the
   full-string length and the over-40 warning), the
   variable-sync rules (adding or removing a variable on either sheet),
   engineer-file handling, the history database and its saved-examples query, and
   tests that load the real shipped workbook and check that it is clean, that its
   Required, Type and units settings are as intended (every `CUSTOM` is a toggle
-  that adds `CUS`, `BEARING` reads `.250 in OD x .120 in ID`), and that a set of
+  that adds `CUS`, `BEARING` reads `.250 OD x .120 ID (in)`), and that a set of
   example descriptions from the original sheet render exactly, in capitals.
 - The published `dist/win-x64` build was run under Wine (a Windows compatibility
   layer, not genuine Windows) with a virtual display, and driven end to end with
@@ -512,10 +549,12 @@ has **not** been run on real Windows. What was done instead:
   (SUBTYPE borrowing the `Bearing Type` list; the shipped file uses none of this).
   The required dropdown showed "Select..." and "Required - pick one", opened with
   the mouse to show its five entries in list order, and was set with the arrow keys;
-  Enter moved on to the next box. On `BEARING`,
-  ROLLER with `.250` and `.120` typed into the two number boxes gave `ROLLER .250 in
-  OD x .120 in ID` in the preview, on the clipboard and in the History database
-  (`Full string: 38 characters`), with the `x` and the unit lowercase. On `HAND
+  Enter moved on to the next box. On `BEARING`
+  (which then had a unit dropdown beside each number - the first pattern under
+  **Numbers and units**), ROLLER with `.250` and `.120` typed into the two number
+  boxes gave `ROLLER .250 in OD x .120 in ID` in the preview, on the clipboard and
+  in the History database (`Full string: 38 characters`), with the `x` and the
+  unit lowercase. On `HAND
   TOOL` the optional dropdown showed "(none)", set `SCREWDRIVER MOUNTED` and cleared
   back to `SCREWDRIVER`. On `ADAPTOR` the `CUSTOM` switch showed a grey track and "No",
   flipped to a navy track and "Yes - adds CUS" with Space and with a mouse click
@@ -524,6 +563,26 @@ has **not** been run on real Windows. What was done instead:
   choosing millimeters for a measurement (covered by the unit tests), a variant row
   with its own list (also unit-tested), and the `List` cell's name suggestions in
   Excel.
+- The fifth round - one `UNITS` dropdown after the numbers - was checked under Wine
+  on the shipped workbook itself, with no scratch edits. `BEARING` showed TYPE (a
+  text box), OD and ID (number boxes with no unit beside them), UNITS (a dropdown)
+  and MISC, with `[TYPE] [OD] x [ID] [UNITS] [OPT. MISC]` as its format line and
+  `BEARING BALL .250 OD x .120 ID (in)` as its example. Typing `roller`, `.250` and
+  `.120` with Tab between the boxes gave `ROLLER .250 OD x .120 ID [UNITS]` with a
+  red `[UNITS]` and Save and Copy greyed out; Tab from ID landed on the UNITS box,
+  which showed "Select..." and "Required - pick one", and its list offered Select...
+  / Inches / Millimeters. Choosing Inches with the mouse gave
+  `ROLLER .250 OD x .120 ID (in)` (`Full string: 37 characters`) and enabled Save and
+  Copy; the Down key switched it to `(mm)`; typing `sealed` into MISC put `SEALED`
+  after the unit (`Full string: 44 characters`, with the red "Over 40 characters"
+  note). Save and Copy put `ROLLER .250 OD x .120 ID (mm) SEALED` on the clipboard
+  (read back) and into the History database (read with an independent SQLite tool),
+  and it then appeared under "Saved so far for BEARING". As regression checks,
+  `COIL MANDREL TOOL` still showed its own unit dropdown (`0.375` gave `0.375 in`)
+  and the `ADAPTOR` `CUSTOM` switch still added `CUS`. Not exercised by hand:
+  typing a unit into `OD` (the rejection is unit-tested), the other arrow spellings
+  and the Data check messages for list entries (unit-tested), and an article with a
+  second units dropdown.
 - Not verified: behaviour on real Windows (fonts, High-DPI scaling, the system
   clipboard), opening the generated `.xlsx` in real Microsoft Excel (it was
   written with openpyxl and read back with ExcelDataReader, not opened in Excel).

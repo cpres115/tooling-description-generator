@@ -844,15 +844,18 @@ internal sealed class GenerateView : Panel
         foreach (var choice in variable.Choices)
             combo.Items.Add(choice);
 
+        // The box shows each entry's name; what goes into the description is the text the entry writes (Inches -> "(in)").
         var current = DescriptionTemplate.Clean(_draft!.GetValue(variable.Name));
-        var picked = variable.Choices.FirstOrDefault(c => string.Equals(DescriptionTemplate.Clean(c), current, StringComparison.OrdinalIgnoreCase));
-        combo.SelectedIndex = current.Length == 0 || picked is null ? 0 : combo.Items.IndexOf(picked);
+        var picked = variable.Choices.FirstOrDefault(c => string.Equals(c.Display, current, StringComparison.OrdinalIgnoreCase));
+        combo.SelectedIndex = picked is null ? 0 : combo.Items.IndexOf(picked);
+        if (picked is null && current.Length > 0)
+            _draft.SetValue(variable.Name, string.Empty); // a pick remembered from another variant's list is not on this one
 
         combo.SelectedIndexChanged += (_, _) =>
         {
             if (_suppressEvents || _draft is null)
                 return;
-            _draft.SetValue(variable.Name, combo.SelectedIndex > 0 ? combo.SelectedItem as string : string.Empty);
+            _draft.SetValue(variable.Name, combo.SelectedItem is ListChoice choice ? choice.Display : string.Empty);
             refreshNote();
             UpdatePreview();
         };

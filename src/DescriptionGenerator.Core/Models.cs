@@ -257,6 +257,52 @@ public sealed record UnitOption(string Display, string Symbol)
     }
 }
 
+/// <summary>
+/// One entry of a list on the Lists sheet: <see cref="Display"/> is what the engineer sees in the drop-down and
+/// <see cref="Text"/> is what is written into the description when it is picked. Usually they are the same; an entry written
+/// <c>Inches =&gt; (in)</c> shows "Inches" and writes "(in)".
+/// </summary>
+public sealed record ListChoice(string Display, string Text)
+{
+    private static readonly System.Text.RegularExpressions.Regex Arrow = new(@"\s*(?:=+>|-+>|\u2192|\u21D2|\u27F6)\s*", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>A choice that shows and writes the same text.</summary>
+    public static ListChoice Plain(string text) => new(text, text);
+
+    public override string ToString() => Display;
+
+    /// <summary>
+    /// Reads one cell of a list. <c>Display =&gt; text</c> (an arrow written <c>=&gt;</c>, <c>-&gt;</c> or →) gives an entry that shows
+    /// <c>Display</c> and writes <c>text</c>; a cell without an arrow shows and writes the cell as it stands. Null for a blank
+    /// cell or one with nothing before the arrow. <paramref name="problem"/> says what was wrong, or is null.
+    /// </summary>
+    public static ListChoice? Parse(string? cell, out string? problem)
+    {
+        problem = null;
+        var clean = DescriptionTemplate.Clean(cell);
+        if (clean.Length == 0)
+            return null;
+
+        var arrow = Arrow.Match(clean);
+        if (!arrow.Success)
+            return Plain(clean);
+
+        var display = DescriptionTemplate.Clean(clean[..arrow.Index]);
+        var text = DescriptionTemplate.Clean(clean[(arrow.Index + arrow.Length)..]);
+        if (display.Length == 0)
+        {
+            problem = $"\"{clean}\" has nothing before the arrow, so it was skipped";
+            return null;
+        }
+        if (text.Length == 0)
+        {
+            problem = $"\"{clean}\" has nothing after the arrow, so \"{display}\" is written as it stands";
+            return Plain(display);
+        }
+        return new ListChoice(display, text);
+    }
+}
+
 /// <summary>What kind of entry a variable takes. Set per variable with the Type column of the Variables sheet.</summary>
 public enum VariableKind
 {
@@ -286,7 +332,7 @@ public sealed class VariableSpec
         VariableKind kind = VariableKind.Text,
         IReadOnlyList<UnitOption>? units = null,
         string? yesText = null,
-        IReadOnlyList<string>? choices = null,
+        IReadOnlyList<ListChoice>? choices = null,
         string? textAfter = null)
     {
         Name = name;
@@ -322,7 +368,7 @@ public sealed class VariableSpec
     public bool IsDropdown => Kind == VariableKind.Dropdown;
 
     /// <summary>For a drop-down: the entries the engineer can pick from, in list order.</summary>
-    public IReadOnlyList<string> Choices { get; }
+    public IReadOnlyList<ListChoice> Choices { get; }
 
     /// <summary>
     /// Text the app writes straight after this variable's value whenever the variable has one (for example "OD" after a measurement,
@@ -358,7 +404,7 @@ public sealed record VariableDefinition(
     int SourceRow = 0,
     string? YesText = null,
     string? ListName = null,
-    IReadOnlyList<string>? Choices = null,
+    IReadOnlyList<ListChoice>? Choices = null,
     string? TextAfter = null);
 
 /// <summary>Everything read from the data workbook, plus anything suspicious found while reading it.</summary>

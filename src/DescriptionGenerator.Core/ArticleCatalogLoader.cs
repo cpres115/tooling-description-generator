@@ -110,11 +110,12 @@ public static class ArticleCatalogLoader
 
     // ---- Lists sheet -------------------------------------------------------------------------------
 
-    private sealed record ChoiceList(string Name, IReadOnlyList<string> Items);
+    private sealed record ChoiceList(string Name, IReadOnlyList<ListChoice> Items);
 
     /// <summary>
     /// Reads the optional Lists sheet: the first non-empty row holds the list names, one per column, and the cells below each
-    /// name are that list's entries (blank cells are skipped). The result is keyed by <see cref="DescriptionTemplate.KeyOf"/>.
+    /// name are that list's entries (blank cells are skipped; an entry written <c>Shown =&gt; written</c> shows one text and
+    /// writes another, see <see cref="ListChoice.Parse"/>). The result is keyed by <see cref="DescriptionTemplate.KeyOf"/>.
     /// </summary>
     private static Dictionary<string, ChoiceList> ReadLists(Dictionary<string, List<string?[]>> sheets, List<string> issues)
     {
@@ -134,16 +135,18 @@ public static class ArticleCatalogLoader
                 continue;
 
             var key = DescriptionTemplate.KeyOf(name);
-            var items = new List<string>();
+            var items = new List<ListChoice>();
             for (var r = headerRow + 1; r < rows.Count; r++)
             {
                 if (c >= rows[r].Length)
                     continue;
-                var item = DescriptionTemplate.Clean(rows[r][c]);
-                if (item.Length == 0)
+                var item = ListChoice.Parse(rows[r][c], out var entryProblem);
+                if (entryProblem is not null)
+                    issues.Add($"Lists sheet, list \"{name}\": {entryProblem}.");
+                if (item is null)
                     continue;
-                if (items.Any(existing => string.Equals(existing, item, StringComparison.OrdinalIgnoreCase)))
-                    issues.Add($"Lists sheet, list \"{name}\": \"{item}\" is entered more than once; the repeat is ignored.");
+                if (items.Any(existing => string.Equals(existing.Display, item.Display, StringComparison.OrdinalIgnoreCase)))
+                    issues.Add($"Lists sheet, list \"{name}\": \"{item.Display}\" is entered more than once; the repeat is ignored.");
                 else
                     items.Add(item);
             }
@@ -216,7 +219,7 @@ public static class ArticleCatalogLoader
 
             // The List column names a list on the Lists sheet; an unknown name leaves no choices (the Data check says so).
             var listName = DescriptionTemplate.Clean(table.Get(row, "LIST", "LISTNAME", "DROPDOWNLIST", "DROPDOWN"));
-            IReadOnlyList<string>? choices = null;
+            IReadOnlyList<ListChoice>? choices = null;
             if (listName.Length > 0)
                 choices = lists.TryGetValue(DescriptionTemplate.KeyOf(listName), out var found) ? found.Items : [];
 

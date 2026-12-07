@@ -104,8 +104,10 @@ public sealed class DescriptionDraft
     /// What one variable contributes to the description right now. What the engineer types is turned into capitals; text the
     /// workbook supplies is written exactly as it is there (a number's unit, a toggle's Text_If_Yes, a drop-down entry, the
     /// Text_After label). A text variable contributes what was typed. A number variable contributes the number joined to its
-    /// unit ("1.500 in"), or - if what was typed is not a plain number - the typed text flagged as invalid. A toggle contributes
-    /// its Text_If_Yes when it is on, and nothing when it is off. A drop-down contributes the chosen entry. When the variable
+    /// unit ("1.500 in") when it has a Units list, or just the number when it does not - or, if what was typed is not a plain
+    /// number, the typed text flagged as invalid. A toggle contributes its Text_If_Yes when it is on, and nothing when it is
+    /// off. A drop-down contributes the text of the chosen entry (which may differ from the name it is shown under: the
+    /// entry <c>Inches =&gt; (in)</c> is picked as "Inches" and writes "(in)"). When the variable
     /// has a Text_After, that follows the value ("1.500 in OD") - but only while there is a value.
     /// </summary>
     public VariableInput GetInput(VariableSpec variable)
@@ -119,10 +121,11 @@ public sealed class DescriptionDraft
 
         if (variable.IsDropdown)
         {
-            var choice = variable.Choices.FirstOrDefault(c => string.Equals(DescriptionTemplate.Clean(c), raw, StringComparison.OrdinalIgnoreCase));
+            // What is kept for a drop-down is the entry's shown name; what goes into the description is the text it writes.
+            var choice = variable.Choices.FirstOrDefault(c => string.Equals(c.Display, raw, StringComparison.OrdinalIgnoreCase));
             return choice is null
                 ? new VariableInput(raw, variable.IsOptional, IsInvalid: true)
-                : new VariableInput(WithTextAfter(variable, DescriptionTemplate.Clean(choice)), variable.IsOptional);
+                : new VariableInput(WithTextAfter(variable, choice.Text), variable.IsOptional);
         }
 
         var typed = TextCasing.ToUpper(raw);

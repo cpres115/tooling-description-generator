@@ -64,7 +64,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
         var spec = Spec(catalog, "MATERIAL");
         Assert.Equal(VariableKind.Dropdown, spec.Kind);
         Assert.True(spec.IsDropdown);
-        Assert.Equal(["Stainless Steel", "Aluminum", "Brass"], spec.Choices); // blank cells skipped, entries trimmed
+        Assert.Equal(["Stainless Steel", "Aluminum", "Brass"], spec.Choices.Select(c => c.Display)); // blank cells skipped, entries trimmed
         Assert.Empty(catalog.Issues);
     }
 
@@ -73,7 +73,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
     {
         var catalog = One("[FINISH]", MaterialLists, ["FINISH", "No", "Dropdown", null, "Finish", null, null]);
 
-        Assert.Equal(["Black Oxide", "Anodized"], Spec(catalog, "FINISH").Choices);
+        Assert.Equal(["Black Oxide", "Anodized"], Spec(catalog, "FINISH").Choices.Select(c => c.Display));
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
     {
         var catalog = One("[M]", [["Part Material"], ["Steel"]], ["M", "Yes", "Dropdown", null, "  part   MATERIAL ", null, null]);
 
-        Assert.Equal(["Steel"], Spec(catalog, "M").Choices);
+        Assert.Equal(["Steel"], Spec(catalog, "M").Choices.Select(c => c.Display));
         Assert.Empty(catalog.Issues);
     }
 
@@ -100,7 +100,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
     {
         var catalog = One("[M]", [["Material"], ["Steel"], ["STEEL"], ["Brass"]], ["M", "Yes", "Dropdown", null, "Material", null, null]);
 
-        Assert.Equal(["Steel", "Brass"], Spec(catalog, "M").Choices);
+        Assert.Equal(["Steel", "Brass"], Spec(catalog, "M").Choices.Select(c => c.Display));
         Assert.Contains(catalog.Issues, i => i.Contains("Lists sheet") && i.Contains("Material") && i.Contains("more than once"));
     }
 
@@ -109,7 +109,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
     {
         var catalog = One("[M]", [["Material", "material"], ["Steel", "Plastic"]], ["M", "Yes", "Dropdown", null, "Material", null, null]);
 
-        Assert.Equal(["Steel"], Spec(catalog, "M").Choices);
+        Assert.Equal(["Steel"], Spec(catalog, "M").Choices.Select(c => c.Display));
         Assert.Contains(catalog.Issues, i => i.Contains("two lists called"));
     }
 
@@ -118,7 +118,7 @@ public sealed class DropdownAndLabelTests : TempFileTest
     {
         var catalog = One("[M]", [[null, null], ["Material"], ["Steel"]], ["M", "Yes", "Dropdown", null, "Material", null, null]);
 
-        Assert.Equal(["Steel"], Spec(catalog, "M").Choices);
+        Assert.Equal(["Steel"], Spec(catalog, "M").Choices.Select(c => c.Display));
     }
 
     // ---- problems the Data check reports --------------------------------------------------------------------------
@@ -201,8 +201,8 @@ public sealed class DropdownAndLabelTests : TempFileTest
             MaterialLists);
         var article = catalog.Articles[0];
 
-        Assert.Equal(["Stainless Steel", "Aluminum", "Brass"], article.Formats[0].Variables[0].Choices);
-        Assert.Equal(["Black Oxide", "Anodized"], article.Formats[1].Variables[0].Choices);
+        Assert.Equal(["Stainless Steel", "Aluminum", "Brass"], article.Formats[0].Variables[0].Choices.Select(c => c.Display));
+        Assert.Equal(["Black Oxide", "Anodized"], article.Formats[1].Variables[0].Choices.Select(c => c.Display));
     }
 
     // ---- using a dropdown ------------------------------------------------------------------------------------------
@@ -403,9 +403,222 @@ public sealed class DropdownAndLabelTests : TempFileTest
         Assert.Equal("X ".Length + ".250 in OD".Length, draft.FullStringLength);
     }
 
-    // ---- the bearing example: ".250 in OD x .120 in ID" ---------------------------------------------------------------
+    // ---- list entries that show one text and write another ("Inches => (in)") ----------------------------------------------
 
-    private ArticleCatalog Bearing()
+    private static readonly object?[][] UnitsList = [["Units"], ["Inches => (in)"], ["Millimeters => (mm)"]];
+
+    [Fact]
+    public void AnEntryWithAnArrow_IsShownUnderOneNameAndWritesOtherText()
+    {
+        var catalog = One("[UNITS]", UnitsList, ["UNITS", "Yes", "Dropdown", null, "Units", null, null]);
+        var spec = Spec(catalog, "UNITS");
+
+        Assert.Equal(["Inches", "Millimeters"], spec.Choices.Select(c => c.Display));
+        Assert.Equal(["(in)", "(mm)"], spec.Choices.Select(c => c.Text));
+        Assert.Empty(catalog.Issues);
+
+        var draft = Draft(catalog);
+        draft.SetValue("UNITS", "Inches");
+        Assert.Equal("(in)", draft.FinalText);
+        draft.SetValue("UNITS", "Millimeters");
+        Assert.Equal("(mm)", draft.FinalText);
+    }
+
+    [Theory]
+    [InlineData("Inches => (in)")]
+    [InlineData("Inches=>(in)")]
+    [InlineData("Inches -> (in)")]
+    [InlineData("Inches --> (in)")]
+    [InlineData("Inches ==> (in)")]
+    [InlineData("Inches \u2192 (in)")]
+    [InlineData("Inches \u21D2 (in)")]
+    [InlineData("   Inches    =>    (in)   ")]
+    public void TheArrowCanBeWrittenSeveralWays(string cell)
+    {
+        var choice = ListChoice.Parse(cell, out var problem);
+
+        Assert.Null(problem);
+        Assert.Equal(new ListChoice("Inches", "(in)"), choice);
+    }
+
+    [Fact]
+    public void OnlyTheFirstArrowSplitsTheCell_SoTheWrittenTextMayContainAnotherOne()
+    {
+        var choice = ListChoice.Parse("Up => A -> B", out var problem);
+
+        Assert.Null(problem);
+        Assert.Equal(new ListChoice("Up", "A -> B"), choice);
+    }
+
+    [Fact]
+    public void AnEntryWithoutAnArrow_ShowsAndWritesTheSameText()
+    {
+        var choice = ListChoice.Parse("  Stainless   Steel ", out var problem);
+
+        Assert.Null(problem);
+        Assert.Equal(new ListChoice("Stainless Steel", "Stainless Steel"), choice);
+    }
+
+    [Fact]
+    public void ABlankCell_IsNotAnEntry()
+        => Assert.Null(ListChoice.Parse("   ", out _));
+
+    [Fact]
+    public void AnArrowWithNothingAfterIt_WritesTheShownName_AndIsFlagged()
+    {
+        var catalog = One("[U]", [["Units"], ["Inches =>"], ["Millimeters => (mm)"]], ["U", "Yes", "Dropdown", null, "Units", null, null]);
+        var spec = Spec(catalog, "U");
+
+        Assert.Equal(["Inches", "(mm)"], spec.Choices.Select(c => c.Text));
+        Assert.Contains(catalog.Issues, i => i.Contains("Units") && i.Contains("nothing after the arrow"));
+    }
+
+    [Fact]
+    public void AnArrowWithNothingBeforeIt_IsSkipped_AndFlagged()
+    {
+        var catalog = One("[U]", [["Units"], ["=> (in)"], ["Millimeters => (mm)"]], ["U", "Yes", "Dropdown", null, "Units", null, null]);
+
+        Assert.Equal(["Millimeters"], Spec(catalog, "U").Choices.Select(c => c.Display));
+        Assert.Contains(catalog.Issues, i => i.Contains("nothing before the arrow"));
+    }
+
+    [Fact]
+    public void TwoEntriesWithTheSameShownName_UseTheFirst_AndAreFlagged()
+    {
+        var catalog = One("[U]", [["Units"], ["Inches => (in)"], ["inches => in"]], ["U", "Yes", "Dropdown", null, "Units", null, null]);
+
+        Assert.Equal(["(in)"], Spec(catalog, "U").Choices.Select(c => c.Text));
+        Assert.Contains(catalog.Issues, i => i.Contains("more than once"));
+    }
+
+    [Fact]
+    public void ThePickIsMadeByShownName_NotByTheWrittenText()
+    {
+        var catalog = One("[U]", UnitsList, ["U", "Yes", "Dropdown", null, "Units", null, null]);
+        var draft = Draft(catalog);
+
+        draft.SetValue("U", "inches"); // the case of the shown name does not matter
+        Assert.Equal("(in)", draft.FinalText);
+
+        draft.SetValue("U", "(in)"); // the written text is not a name on the list
+        Assert.False(draft.CanSave);
+        Assert.Equal("Pick one of the entries from the list.", draft.GetProblem(Spec(catalog, "U")));
+    }
+
+    [Fact]
+    public void TheWrittenTextOfAnEntry_IsWhatCountsTowardsTheLength()
+    {
+        var catalog = One("[U]", UnitsList, ["U", "Yes", "Dropdown", null, "Units", null, null]);
+        var draft = Draft(catalog);
+        draft.SetValue("U", "Millimeters");
+
+        Assert.Equal("X ".Length + "(mm)".Length, draft.FullStringLength);
+    }
+
+    [Fact]
+    public void TheWrittenTextOfAnEntry_KeepsItsCase()
+    {
+        var catalog = One("[U]", [["Finish"], ["Black oxide => blk Ox"]], ["U", "Yes", "Dropdown", null, "Finish", null, null]);
+        var draft = Draft(catalog);
+        draft.SetValue("U", "Black oxide");
+
+        Assert.Equal("blk Ox", draft.FinalText);
+    }
+
+    // ---- units as their own variable, written once after the last measurement -----------------------------------------
+
+    private ArticleCatalog BearingWithAUnitsVariable()
+        => One("[TYPE] [OD] x [ID] [UNITS] [MISC]", UnitsList,
+            ["TYPE", "Yes", "Text", null, null, null, null],
+            ["OD", "Yes", "Number", null, null, null, "OD"],
+            ["ID", "Yes", "Number", null, null, null, "ID"],
+            ["UNITS", "Yes", "Dropdown", null, "Units", null, null],
+            ["MISC", "No", "Text", null, null, null, null]);
+
+    [Fact]
+    public void TheUnitIsWrittenOnce_AfterTheLastMeasurement()
+    {
+        var draft = Draft(BearingWithAUnitsVariable());
+        draft.SetValue("TYPE", "roller");
+        draft.SetValue("OD", ".250");
+        draft.SetValue("ID", ".120");
+        draft.SetValue("UNITS", "Inches");
+
+        Assert.Equal("ROLLER .250 OD x .120 ID (in)", draft.FinalText);
+
+        draft.SetValue("UNITS", "Millimeters");
+        Assert.Equal("ROLLER .250 OD x .120 ID (mm)", draft.FinalText);
+    }
+
+    [Fact]
+    public void TheUnitMustBePicked_BeforeTheDescriptionCanBeSaved()
+    {
+        var draft = Draft(BearingWithAUnitsVariable());
+        draft.SetValue("TYPE", "ball");
+        draft.SetValue("OD", ".250");
+        draft.SetValue("ID", ".120");
+
+        Assert.False(draft.CanSave);
+        Assert.Equal("BALL .250 OD x .120 ID [UNITS]", draft.PreviewText);
+
+        draft.SetValue("UNITS", "Inches");
+        Assert.True(draft.CanSave);
+    }
+
+    [Fact]
+    public void MiscInformation_FollowsTheUnit()
+    {
+        var draft = Draft(BearingWithAUnitsVariable());
+        draft.SetValue("TYPE", "ball");
+        draft.SetValue("OD", ".250");
+        draft.SetValue("ID", ".120");
+        draft.SetValue("UNITS", "Inches");
+        draft.SetValue("MISC", "sealed");
+
+        Assert.Equal("BALL .250 OD x .120 ID (in) SEALED", draft.FinalText);
+    }
+
+    [Fact]
+    public void TheMeasurementBoxes_TakeOnlyNumbers_SoNoUnitIsTypedByHand()
+    {
+        var catalog = BearingWithAUnitsVariable();
+        var od = Spec(catalog, "OD");
+        var draft = Draft(catalog);
+        draft.SetValue("OD", ".250 in");
+
+        Assert.Equal(VariableKind.Number, od.Kind);
+        Assert.False(od.HasUnits); // a number with no unit list of its own: the unit comes from the UNITS variable
+        Assert.NotNull(draft.GetProblem(od));
+        Assert.False(draft.CanSave);
+    }
+
+    [Fact]
+    public void TheLabelsAppearWithTheirNumbers_AndTheUnitWaitsUntilPicked()
+    {
+        var draft = Draft(BearingWithAUnitsVariable());
+
+        Assert.Equal("[TYPE] [OD] x [ID] [UNITS]", draft.PreviewText);
+
+        draft.SetValue("OD", ".250");
+        Assert.Equal("[TYPE] .250 OD x [ID] [UNITS]", draft.PreviewText);
+    }
+
+    [Fact]
+    public void TheXBetweenTheMeasurements_KeepsTheCaseWrittenInTheFormat()
+    {
+        var draft = Draft(BearingWithAUnitsVariable());
+        draft.SetValue("TYPE", "ball");
+        draft.SetValue("OD", "1");
+        draft.SetValue("ID", "2");
+        draft.SetValue("UNITS", "Inches");
+
+        Assert.Contains(" x ", draft.FinalText);
+        Assert.DoesNotContain(" X ", draft.FinalText);
+    }
+
+    // ---- a unit list of a number's own still works ------------------------------------------------------------------------
+
+    private ArticleCatalog BearingWithAUnitBesideEachNumber()
         => One("[TYPE] [OD] x [ID] [MISC]", null,
             ["TYPE", "Yes", "Text", null, null, null, null],
             ["OD", "Yes", "Number", "Inch (in); Millimeter (mm)", null, null, "OD"],
@@ -413,9 +626,9 @@ public sealed class DropdownAndLabelTests : TempFileTest
             ["MISC", "No", "Text", null, null, null, null]);
 
     [Fact]
-    public void TheUnitsAndTheOdAndIdLabels_AreAddedAutomatically()
+    public void ANumbersOwnUnitList_StillWritesTheUnitBesideTheNumber()
     {
-        var catalog = Bearing();
+        var catalog = BearingWithAUnitBesideEachNumber();
         var draft = Draft(catalog);
         draft.SetValue("TYPE", "ball");
         draft.SetValue("OD", ".250");
@@ -423,31 +636,8 @@ public sealed class DropdownAndLabelTests : TempFileTest
         draft.SetValue("MISC", "sealed");
 
         Assert.Equal("BALL .250 in OD x .120 in ID SEALED", draft.FinalText);
-    }
 
-    [Fact]
-    public void EachMeasurement_CanBeInItsOwnUnit()
-    {
-        var catalog = Bearing();
-        var draft = Draft(catalog);
-        draft.SetValue("TYPE", "roller");
-        draft.SetValue("OD", "12");
-        draft.SetValue("ID", ".25");
         draft.SetUnit("OD", Spec(catalog, "OD").Units[1]);
-
-        Assert.Equal("ROLLER 12 mm OD x .25 in ID", draft.FinalText);
-    }
-
-    [Fact]
-    public void TheXBetweenTheMeasurements_KeepsTheCaseWrittenInTheFormat()
-    {
-        var catalog = Bearing();
-        var draft = Draft(catalog);
-        draft.SetValue("TYPE", "ball");
-        draft.SetValue("OD", "1");
-        draft.SetValue("ID", "2");
-
-        Assert.Contains(" x ", draft.FinalText);
-        Assert.DoesNotContain(" X ", draft.FinalText);
+        Assert.Equal("BALL .250 mm OD x .120 in ID SEALED", draft.FinalText);
     }
 }

@@ -75,9 +75,16 @@ PROPOSED_NOTE = "PROPOSED ADDITION - NOT IN CURRENT WINDCHILL LIST."
 TOGGLE_TEXT = {"CUSTOM": "CUS"}
 DEFAULT_UNITS = "Inch (in); Millimeter (mm)"
 
+# Numbers whose unit is NOT chosen beside them: a plain number box (Type = Number, Units left blank). BEARING has two
+# measurements, so the unit is written once, after the last of them, by the UNITS dropdown variable added below.
+NUMBER_ONLY_VARIABLES = {
+    ("BEARING", "OD"),
+    ("BEARING", "ID"),
+}
+
 # Text the app writes right after a variable's value (Text_After), so the engineer never has to type it:
-# BEARING reads ".250 in OD x .120 in ID" - the number and unit come from the number box and unit dropdown, and
-# the OD / ID labels from here.
+# BEARING reads ".250 OD x .120 ID (in)" - the numbers come from the number boxes, the OD / ID labels from here,
+# and the unit from the UNITS dropdown.
 TEXT_AFTER = {
     ("BEARING", "OD"): "OD",
     ("BEARING", "ID"): "ID",
@@ -87,25 +94,45 @@ TEXT_AFTER = {
 # change in the source list stops the conversion instead of being silently skipped. Runs after the OPT. prefixes are
 # removed. Text that comes from the workbook is written as it stands, so the lowercase x here stays lowercase.
 FORMAT_EDITS = [
-    ("BEARING", "[OD] [ID]", "[OD] x [ID]"),
+    ("BEARING", "[OD] [ID]", "[OD] x [ID] [UNITS]"),
+]
+
+# Help text that has to change because of the above, as (article, variable, old text, new text). The old text must match
+# the source exactly, so a change in the source list stops the conversion instead of being silently skipped.
+DESCRIPTION_EDITS = [
+    ("BEARING", "OD", "in OR mm (UNITS THE PART IS DESIGNED IN)",
+     "NUMBER ONLY - THE UNIT IS PICKED ONCE, UNDER UNITS (in OR mm: UNITS THE PART IS DESIGNED IN)"),
+    ("BEARING", "ID", "in OR mm (UNITS THE PART IS DESIGNED IN)",
+     "NUMBER ONLY - THE UNIT IS PICKED ONCE, UNDER UNITS (in OR mm: UNITS THE PART IS DESIGNED IN)"),
+]
+
+# Variables that exist only in the workbook (the source list has no line for them): the row is inserted straight after
+# the variable named in "after", so the sheet reads in the same order as the format.
+ADDED_VARIABLES = [
+    {"after": ("BEARING", "ID"),
+     "row": {"Article_Name": "BEARING", "Variable": "UNITS", "Required": "Yes", "Type": "Dropdown", "Units": "",
+             "List": "Units", "Text_If_Yes": "", "Text_After": "",
+             "Description": "UNIT OF THE OD AND ID ABOVE, WRITTEN ONCE AFTER THEM, AS (in) OR (mm) (UNITS THE PART IS DESIGNED IN)",
+             "Variant": ""}},
 ]
 
 # An example added to the Examples cell (the source list had none for these articles): (article, example).
 EXAMPLE_ADDITIONS = [
-    ("BEARING", "BEARING BALL .250 in OD x .120 in ID"),
+    ("BEARING", "BEARING BALL .250 OD x .120 ID (in)"),
 ]
 
 # The Lists sheet: list name -> entries. Each list is one column; a variable uses it by having Type = Dropdown and the
-# list's name in its List cell. These two come straight from the original help text for BEARING / TYPE and
-# HAND TOOL / TYPE (which both end "ETC."), and are NOT switched on: a dropdown only offers what is on the list, so
-# making those variables dropdowns is the maintainer's call.
+# list's name in its List cell. An entry written "Shown => written" is picked as "Shown" and writes "written".
+#   Units          - used by BEARING / UNITS: the engineer picks Inches or Millimeters and the description gets (in) or (mm).
+#   Bearing Type, Hand Tool Type - come straight from the original help text for BEARING / TYPE and HAND TOOL / TYPE
+#                    (which both end "ETC."), and are NOT switched on: a dropdown only offers what is on the list, so
+#                    making those variables dropdowns is the maintainer's call.
 LISTS = {
+    "Units": ["Inches => (in)", "Millimeters => (mm)"],
     "Bearing Type": ["BALL", "MOUNTED", "ROLLER", "SLEEVE", "LINEAR"],
     "Hand Tool Type": ["SCREWDRIVER", "HAMMER", "PLIERS"],
 }
 NUMERIC_VARIABLES = {
-    ("BEARING", "OD"),
-    ("BEARING", "ID"),
     ("COIL MANDREL TOOL", "MANDREL DIAMETER"),
     ("GAUGE", "SIZE"),
     ("RAIL", "LENGTH"),
@@ -198,10 +225,11 @@ def add_toggle_columns(name, rows_for_article, variables, notes):
                                    "Description": "", "Variant": variant})
                 notes.append(f"{name} / {v['Variable']}: {'required' if req else 'optional'} in variant '{variant}' but "
                              f"{'required' if general else 'optional'} in the others -> added a Variant row for it")
-        numeric = (name, v["Variable"]) in NUMERIC_VARIABLES
+        with_units = (name, v["Variable"]) in NUMERIC_VARIABLES
+        number_only = (name, v["Variable"]) in NUMBER_ONLY_VARIABLES
         toggle_text = TOGGLE_TEXT.get(v["Variable"], "")
-        v["Type"] = "Number" if numeric else ("Toggle" if toggle_text else "Text")
-        v["Units"] = DEFAULT_UNITS if numeric else ""
+        v["Type"] = "Number" if (with_units or number_only) else ("Toggle" if toggle_text else "Text")
+        v["Units"] = DEFAULT_UNITS if with_units else ""
         v["List"] = ""
         v["Text_If_Yes"] = toggle_text
         v["Text_After"] = TEXT_AFTER.get((name, v["Variable"]), "")
@@ -321,11 +349,13 @@ def convert(src):
         articles.extend(rows_for_article)
 
     present = {(v["Article_Name"], v["Variable"]) for v in variables}
-    missing = sorted(NUMERIC_VARIABLES - present)
+    missing = sorted((NUMERIC_VARIABLES | NUMBER_ONLY_VARIABLES) - present)
     if missing:
-        sys.exit(f"NUMERIC_VARIABLES lists variables that are not in the source: {missing}")
-    notes.append("Type = Number with a unit dropdown (" + DEFAULT_UNITS + ") set for: "
+        sys.exit(f"NUMERIC_VARIABLES / NUMBER_ONLY_VARIABLES list variables that are not in the source: {missing}")
+    notes.append("Type = Number with a unit dropdown beside it (" + DEFAULT_UNITS + ") set for: "
                  + "; ".join(f"{a} / {v}" for a, v in sorted(NUMERIC_VARIABLES)))
+    notes.append("Type = Number with no unit of its own (the unit comes from a UNITS dropdown variable) set for: "
+                 + "; ".join(f"{a} / {v}" for a, v in sorted(NUMBER_ONLY_VARIABLES)))
     missing_after = sorted(set(TEXT_AFTER) - present)
     if missing_after:
         sys.exit(f"TEXT_AFTER lists variables that are not in the source: {missing_after}")
@@ -345,6 +375,25 @@ def convert(src):
         for a in hits:
             a["Description_Format"] = a["Description_Format"].replace(old, new)
         notes.append(f"{article}: format text {old!r} changed to {new!r}")
+    for article, variable, old, new in DESCRIPTION_EDITS:
+        row = next((v for v in variables if v["Article_Name"] == article and v["Variable"] == variable and not v["Variant"]), None)
+        if row is None:
+            sys.exit(f"DESCRIPTION_EDITS: {article} / {variable} is not in the source")
+        if row["Description"] != old:
+            sys.exit(f"DESCRIPTION_EDITS: {article} / {variable} has the description {row['Description']!r}, not {old!r}")
+        row["Description"] = new
+        notes.append(f"{article} / {variable}: help text reworded because the unit is now picked in a separate variable")
+    for item in ADDED_VARIABLES:
+        article, after = item["after"]
+        index = next((i for i, v in enumerate(variables) if v["Article_Name"] == article and v["Variable"] == after and not v["Variant"]), None)
+        if index is None:
+            sys.exit(f"ADDED_VARIABLES: {article} / {after} is not in the source")
+        if any(v["Article_Name"] == article and v["Variable"] == item["row"]["Variable"] for v in variables):
+            sys.exit(f"ADDED_VARIABLES: {article} already has a variable {item['row']['Variable']}")
+        if item["row"]["List"] not in LISTS:
+            sys.exit(f"ADDED_VARIABLES: the list {item['row']['List']!r} is not in LISTS")
+        variables.insert(index + 1, dict(item["row"]))
+        notes.append(f"{article}: added the variable {item['row']['Variable']} ({item['row']['Type']}, list {item['row']['List']!r}) after {after}")
     for article, example in EXAMPLE_ADDITIONS:
         row = next((a for a in articles if a["Article_Name"] == article), None)
         if row is None:
@@ -377,23 +426,25 @@ README_LINES = [
     ("t", "Article_Name", "Must match the Article_Name on the Articles sheet."),
     ("t", "Variable", "The variable's name as written inside the brackets of the format. Upper/lower case does not matter."),
     ("t", "Required", "Pick Yes or No from the dropdown - you can switch it at any time. Yes = the engineer must fill it in before the description can be saved. No = optional: if left blank it is dropped from the description. Blank = follow the format's old OPT. shorthand (see below). Not used for Toggle variables, which are always optional."),
-    ("t", "Type", "How the engineer fills the variable in - pick Text, Number, Toggle or Dropdown from the dropdown (blank = Text).  Text: a free-text box.  Number: a number box (digits with an optional decimal point, such as 1.500 or .175 - no letters) with the unit dropdown described under Units.  Toggle: a Yes/No switch; Yes writes the Text_If_Yes into the description at the variable's place, No writes nothing.  Dropdown: a drop-down list of ready-made entries taken from the list named in the List column (see the Lists sheet)."),
-    ("t", "Units", "Only used when Type is Number. The units the engineer can choose from; they appear as a dropdown beside the number box. Separate them with semicolons, e.g.  Inch (in); Millimeter (mm).  The text inside the brackets is what is written after the number (1.500 in); the first unit is selected by default. Leave blank for a number with no unit."),
+    ("t", "Type", "How the engineer fills the variable in - pick Text, Number, Toggle or Dropdown from the dropdown (blank = Text).  Text: a free-text box.  Number: a number box (digits with an optional decimal point, such as 1.500 or .175 - no letters) with the unit dropdown described under Units. If Units is blank it is a number box on its own - then the unit can come from a separate Dropdown variable placed after the numbers, as BEARING does with its UNITS variable.  Toggle: a Yes/No switch; Yes writes the Text_If_Yes into the description at the variable's place, No writes nothing.  Dropdown: a drop-down list of ready-made entries taken from the list named in the List column (see the Lists sheet)."),
+    ("t", "Units", "Only used when Type is Number. The units the engineer can choose from; they appear as a dropdown beside the number box and are written right after that number. Separate them with semicolons, e.g.  Inch (in); Millimeter (mm).  The text inside the brackets is what is written after the number (1.500 in); the first unit is selected by default. Leave blank for a number with no unit of its own. When a format has several numbers and the unit should be written only once, after the last of them, leave Units blank and add a separate Dropdown variable for the unit after the numbers instead (see BEARING: [OD] x [ID] [UNITS])."),
     ("t", "List", "Only used when Type is Dropdown. The name of one of the lists on the Lists sheet (the text in that list's top cell; upper/lower case does not matter). The engineer can only pick entries from that list. Several variables can share one list. If the name is missing or wrong, or the list has no entries, the variable is shown as a plain text box and the Data check says so."),
     ("t", "Text_If_Yes", "Only used when Type is Toggle. The text added to the description when the engineer switches the toggle to Yes, e.g. CUS. Use a different text for each toggle you create (for example CUS for CUSTOM). A toggle is always optional - No simply adds nothing - so Required is ignored for it."),
-    ("t", "Text_After", "Optional, for Text, Number and Dropdown variables. Text the app writes straight after the variable's value, whenever the variable has one, so the engineer never has to type it. Example: Text_After = OD on a Number variable gives  .250 in OD  (the number and unit come from the entry boxes). Nothing is written while the variable is blank. Written exactly as it appears in the cell."),
+    ("t", "Text_After", "Optional, for Text, Number and Dropdown variables. Text the app writes straight after the variable's value, whenever the variable has one, so the engineer never has to type it. Example: Text_After = OD on a Number variable gives  .250 OD  (the number comes from the entry box; if the variable also has its own Units dropdown, the unit sits between them: .250 in OD). Nothing is written while the variable is blank. Written exactly as it appears in the cell."),
     ("t", "Description", "Help text shown under the variable's entry box."),
     ("t", "Variant", "Optional, rarely needed. Leave blank so the row applies to every variant. To make one variant different, add a second row for the same variable and put that variant's label here (exactly as written on the Articles sheet); fill in only the cells that differ - blank cells are inherited from the general row. Example: CABLE SHUTOFF / SHUTOFF DIAMETER is required for STANDARD and MODIFIED but optional for CUSTOM."),
     ("h2", "Sheet: Lists  (the entries of the Dropdown variables - one list per column)"),
     ("t", "Top cell", "The list's name, e.g. Bearing Type. A Dropdown variable uses the list by having this name in its List cell on the Variables sheet."),
-    ("t", "Cells below", "The entries, one per cell, in the order the engineer will see them. Blank cells are skipped and a repeated entry is ignored. Each entry is written into the description exactly as it appears here. To add a list, use the next empty column; to add an entry, type it in the next empty cell under the list's name. The Lists sheet must start with the list names in its first filled-in row. The two lists supplied (Bearing Type and Hand Tool Type) come from the original help text and are not used by any variable yet: set a variable's Type to Dropdown and its List to the list's name to switch one on. A dropdown offers only what is on its list, so keep a variable as Text if engineers need to type other values."),
+    ("t", "Cells below", "The entries, one per cell, in the order the engineer will see them. Blank cells are skipped and a repeated entry is ignored. An entry is written into the description exactly as it appears here. To add a list, use the next empty column; to add an entry, type it in the next empty cell under the list's name. The Lists sheet must start with the list names in its first filled-in row."),
+    ("t", "Shown => written", "An entry can show one thing to the engineer and write another into the description: type  Shown => written  (an arrow made of => or -> or the arrow character). The engineer picks Shown; the description gets written. Example, as in the Units list:  Inches => (in)  is picked as Inches and writes (in);  Millimeters => (mm)  writes (mm). An entry without an arrow shows and writes the same text. Only the first arrow in a cell counts, so the shown name cannot itself contain an arrow."),
+    ("t", "Lists supplied", "Units (used by BEARING / UNITS), and Bearing Type and Hand Tool Type, which come from the original help text and are not used by any variable yet: set a variable's Type to Dropdown and its List to the list's name to switch one on. A dropdown offers only what is on its list, so keep a variable as Text if engineers need to type other values."),
     ("h2", "Format notation (Description_Format)"),
     ("t", "[TYPE]", "A variable. The engineer gets an entry box for it, and whatever they type replaces [TYPE] in the description. Whether it is required comes from the Required column on the Variables sheet."),
     ("t", "Plain text", "Anything outside brackets is fixed text and always included, e.g.  [INTERFACE A] TO [INTERFACE B]  always contains the word TO. It is written exactly as you type it here (see Capital letters below)."),
     ("t", "Spacing", "The app joins everything with single spaces and removes the gap left by a blank optional variable."),
     ("t", "[OPT. MISC]", "Older shorthand for an optional variable. It is still understood, but only when that variable's Required cell is blank. When Required has a value, the Required column wins (and the app's Data check mentions it if the format says OPT. but Required says Yes)."),
     ("h2", "Capital letters and length"),
-    ("p", "Whatever the engineer types is written in capitals. Text that comes from this workbook is written exactly as it appears here, so you decide its case: the fixed text in a format, a number's unit from the Units column (1.500 in), a toggle's Text_If_Yes, the entries of a Dropdown list, and Text_After. Everything shipped is in capitals except the units and the x in  [OD] x [ID]. Under the description the app shows how many characters Article_Name + a space + the description add up to, and warns when that is more than 40."),
+    ("p", "Whatever the engineer types is written in capitals. Text that comes from this workbook is written exactly as it appears here, so you decide its case: the fixed text in a format, a number's unit from the Units column (1.500 in), a toggle's Text_If_Yes, the entries of a Dropdown list, and Text_After. Everything shipped is in capitals except the units (in, mm, and the (in) / (mm) written by the Units list) and the x in  [OD] x [ID] [UNITS]. Under the description the app shows how many characters Article_Name + a space + the description add up to, and warns when that is more than 40."),
     ("h2", "Adding or removing a variable"),
     ("p", "To ADD a variable: put [NAME] in the Description_Format where it should appear, and add a row for NAME on the Variables sheet. To REMOVE one: delete [NAME] from the format and delete its Variables row. The app builds the entry boxes from both sheets, so nothing else needs to change - and it never silently loses a variable. If you add a Variables row but forget the format, the variable is still offered, at the END of the description, and the Data check tells you to place it. If you delete the Variables row but leave [NAME] in the format, the box is still shown (without help text) and the Data check tells you."),
     ("h2", "Variants (see CABLE SHUTOFF and CRIMP DIE for working examples)"),
