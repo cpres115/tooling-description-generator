@@ -101,32 +101,56 @@ public sealed class DescriptionDraft
     }
 
     /// <summary>
-    /// What one variable contributes to the description right now, in capitals. A text variable contributes what was typed. A
-    /// number variable contributes the number joined to its unit ("1.500 in" - the unit is inserted by the app, so it keeps
-    /// its own case), or - if what was typed is not a plain number - the typed text flagged as invalid. A toggle contributes
-    /// its Text_If_Yes when it is on, and nothing when it is off.
+    /// What one variable contributes to the description right now. What the engineer types is turned into capitals; text the
+    /// workbook supplies is written exactly as it is there (a number's unit, a toggle's Text_If_Yes, a drop-down entry, the
+    /// Text_After label). A text variable contributes what was typed. A number variable contributes the number joined to its
+    /// unit ("1.500 in"), or - if what was typed is not a plain number - the typed text flagged as invalid. A toggle contributes
+    /// its Text_If_Yes when it is on, and nothing when it is off. A drop-down contributes the chosen entry. When the variable
+    /// has a Text_After, that follows the value ("1.500 in OD") - but only while there is a value.
     /// </summary>
     public VariableInput GetInput(VariableSpec variable)
     {
         if (variable.IsToggle)
-            return new VariableInput(GetToggle(variable.Name) ? TextCasing.ToUpper(DescriptionTemplate.Clean(variable.YesText)) : string.Empty, IsOptional: true);
+            return new VariableInput(GetToggle(variable.Name) ? DescriptionTemplate.Clean(variable.YesText) : string.Empty, IsOptional: true);
 
-        var typed = TextCasing.ToUpper(DescriptionTemplate.Clean(GetValue(variable.Name)));
-        if (!variable.IsNumeric || typed.Length == 0)
-            return new VariableInput(typed, variable.IsOptional);
+        var raw = DescriptionTemplate.Clean(GetValue(variable.Name));
+        if (raw.Length == 0)
+            return new VariableInput(string.Empty, variable.IsOptional);
+
+        if (variable.IsDropdown)
+        {
+            var choice = variable.Choices.FirstOrDefault(c => string.Equals(DescriptionTemplate.Clean(c), raw, StringComparison.OrdinalIgnoreCase));
+            return choice is null
+                ? new VariableInput(raw, variable.IsOptional, IsInvalid: true)
+                : new VariableInput(WithTextAfter(variable, DescriptionTemplate.Clean(choice)), variable.IsOptional);
+        }
+
+        var typed = TextCasing.ToUpper(raw);
+        if (!variable.IsNumeric)
+            return new VariableInput(WithTextAfter(variable, typed), variable.IsOptional);
 
         if (!VariableSpec.IsValidNumber(typed))
             return new VariableInput(typed, variable.IsOptional, IsInvalid: true);
 
         var unit = GetUnit(variable);
-        return new VariableInput(unit is null ? typed : unit.Attach(typed), variable.IsOptional);
+        return new VariableInput(WithTextAfter(variable, unit is null ? typed : unit.Attach(typed)), variable.IsOptional);
     }
 
-    /// <summary>A short message to show under a number variable whose entry is not a plain number; null when it is fine.</summary>
+    private static string WithTextAfter(VariableSpec variable, string value)
+    {
+        var after = DescriptionTemplate.Clean(variable.TextAfter);
+        return after.Length == 0 ? value : $"{value} {after}";
+    }
+
+    /// <summary>A short message to show under a variable whose entry cannot be used (not a plain number, not on the list); null when it is fine.</summary>
     public string? GetProblem(VariableSpec variable)
-        => GetInput(variable).IsInvalid
-            ? "Enter the number only (for example 1.500)" + (variable.HasUnits ? " - pick the unit from the list." : ".")
-            : null;
+    {
+        if (!GetInput(variable).IsInvalid)
+            return null;
+        return variable.IsDropdown
+            ? "Pick one of the entries from the list."
+            : "Enter the number only (for example 1.500)" + (variable.HasUnits ? " - pick the unit from the list." : ".");
+    }
 
     private VariableInput InputFor(string variableName)
     {
@@ -154,10 +178,9 @@ public sealed class DescriptionDraft
 
     /// <summary>The preview: variable values substituted in, unfilled required variables shown as [NAME], entries that need fixing flagged.</summary>
     public IReadOnlyList<DescriptionSpan> Render()
-        => (Template?.RenderEntries(InputFor) ?? [])
-            // Fixed text from the format is capitals too. Values already are (see GetInput), and a number's unit is left as inserted.
-            .Select(span => span.Kind == SpanKind.Text ? span with { Text = TextCasing.ToUpper(span.Text) } : span)
-            .ToList();
+        // Fixed text from the format is written as it stands there, like every other piece of text the workbook supplies;
+        // what the engineer types is already in capitals (see GetInput).
+        => Template?.RenderEntries(InputFor) ?? [];
 
     /// <summary>The text the preview box should show right now, in either mode.</summary>
     public string PreviewText => IsOverride ? DescriptionTemplate.Clean(OverrideText) : DescriptionTemplate.Flatten(Render());

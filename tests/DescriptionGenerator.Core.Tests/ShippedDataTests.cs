@@ -216,7 +216,7 @@ public sealed class ShippedDataTests
         draft.SetValue("OD", "1.500");
         draft.SetValue("ID", "10");
         draft.SetUnit("ID", od.Units.Single(u => u.Symbol == "mm"));
-        Assert.Equal("BALL 1.500 in 10 mm", draft.FinalText);
+        Assert.Equal("BALL 1.500 in OD x 10 mm ID", draft.FinalText);
         Assert.True(draft.CanSave);
 
         draft.SetValue("OD", "about 1.5");
@@ -270,7 +270,7 @@ public sealed class ShippedDataTests
     }
 
     [Fact]
-    public void ADescriptionIsAlwaysInCapitals_ExceptTheUnitTheAppInserts()
+    public void WhatTheEngineerTypesIsInCapitals_ButTextFromTheWorkbookKeepsItsCase()
     {
         var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
         var draft = new DescriptionDraft(article);
@@ -281,7 +281,44 @@ public sealed class ShippedDataTests
         draft.SetUnit("ID", draft.Variables.Single(v => v.Name == "ID").Units.Single(u => u.Symbol == "mm"));
         draft.SetValue("MISC", "ok");
 
-        Assert.Equal("BALL, SEALED 1.500 in 10 mm OK", draft.FinalText);
+        // The units, the lowercase x between the measurements and the OD / ID labels come from the workbook and are not typed.
+        Assert.Equal("BALL, SEALED 1.500 in OD x 10 mm ID OK", draft.FinalText);
+    }
+
+    [Fact]
+    public void TheBearingDescription_AddsTheUnitsAndTheOdAndIdLabelsByItself()
+    {
+        var article = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+        var draft = new DescriptionDraft(article);
+        draft.SelectFormat(article.EnabledFormats[0]);
+
+        Assert.Equal("[TYPE] [OD] x [ID] [OPT. MISC]", draft.Format!.DisplayFormat);
+        Assert.Equal("OD", draft.Variables.Single(v => v.Name == "OD").TextAfter);
+        Assert.Equal("ID", draft.Variables.Single(v => v.Name == "ID").TextAfter);
+
+        // The engineer types the two numbers only (inches is the first unit, so it is what is used unless another is picked).
+        draft.SetValue("TYPE", "ball");
+        draft.SetValue("OD", ".250");
+        draft.SetValue("ID", ".120");
+
+        Assert.Equal("BALL .250 in OD x .120 in ID", draft.FinalText);
+    }
+
+    [Fact]
+    public void TheBearingExampleInTheFile_ShowsTheNewFormat()
+    {
+        var bearing = Catalog.Value.EnabledArticles.Single(a => a.Name == "BEARING");
+
+        Assert.Equal(["BEARING BALL .250 in OD x .120 in ID"], bearing.EnabledFormats[0].Examples);
+    }
+
+    [Fact]
+    public void NoVariableIsADropdownYet_ButTheListsSheetIsRead()
+    {
+        // The two lists on the Lists sheet are there to be switched on (Type = Dropdown, List = the list's name). Nothing uses
+        // them in the shipped file, because a dropdown offers only what is on its list and both lists in the source end in "ETC.".
+        Assert.DoesNotContain(Catalog.Value.Articles.SelectMany(a => a.Definitions), d => d.Kind == VariableKind.Dropdown);
+        Assert.Empty(Catalog.Value.Issues);
     }
 
     [Fact]

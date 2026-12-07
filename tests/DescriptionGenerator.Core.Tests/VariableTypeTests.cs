@@ -56,10 +56,10 @@ public sealed class VariableTypeTests : TempFileTest
     [Fact]
     public void AnUnknownType_IsTreatedAsText_AndFlagged()
     {
-        var catalog = One("[A]", ["A", "Yes", "Dropdown", null, null]);
+        var catalog = One("[A]", ["A", "Yes", "Gizmo", null, null]);
 
         Assert.Equal(VariableKind.Text, Spec(catalog, "A").Kind);
-        Assert.Contains(catalog.Issues, i => i.Contains("Dropdown") && i.Contains("Text, Number or Toggle"));
+        Assert.Contains(catalog.Issues, i => i.Contains("Gizmo") && i.Contains("Text, Number, Toggle or Dropdown"));
     }
 
     [Fact]
@@ -172,14 +172,14 @@ public sealed class VariableTypeTests : TempFileTest
     }
 
     [Fact]
-    public void ATogglesTextIsInCapitals_EvenIfTheSheetHasLowerCase()
+    public void ATogglesText_IsWrittenExactlyAsItIsOnTheSheet()
     {
         var catalog = One("[A] [CUSTOM]", ["A", "Yes", "Text", null, null], ["CUSTOM", "No", "Toggle", null, "cus"]);
         var draft = new DescriptionDraft(catalog.Articles[0]);
         draft.SetValue("A", "x");
         draft.SetToggle("CUSTOM", true);
 
-        Assert.Equal("X CUS", draft.FinalText);
+        Assert.Equal("X cus", draft.FinalText); // typed text is capitals; text from the sheet keeps the sheet's case
     }
 
     [Fact]
@@ -244,14 +244,14 @@ public sealed class VariableTypeTests : TempFileTest
     // ---- capital letters ---------------------------------------------------------------------------------------
 
     [Fact]
-    public void TypedText_AndFixedTextInTheFormat_AreInCapitals()
+    public void TypedText_IsInCapitals_ButFixedTextInTheFormatKeepsItsCase()
     {
         var catalog = One("[A] to [B]", ["A", "Yes", "Text", null, null], ["B", "Yes", "Text", null, null]);
         var draft = new DescriptionDraft(catalog.Articles[0]);
         draft.SetValue("A", "m8 thread");
         draft.SetValue("B", "1/4-20");
 
-        Assert.Equal("M8 THREAD TO 1/4-20", draft.FinalText);
+        Assert.Equal("M8 THREAD to 1/4-20", draft.FinalText);
         Assert.Equal("m8 thread", draft.GetValue("A")); // what was typed is kept as typed; capitals are applied to the description
     }
 

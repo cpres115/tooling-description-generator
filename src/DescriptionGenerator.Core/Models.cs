@@ -160,6 +160,13 @@ public sealed class ArticleName
         var kind = specific?.Kind ?? general?.Kind ?? VariableKind.Text;
         var units = specific?.Units is { Count: > 0 } own ? own : general?.Units ?? [];
         var yesText = NonBlank(specific?.YesText) ?? NonBlank(general?.YesText);
+        var choices = specific?.Choices is { Count: > 0 } ownChoices ? ownChoices : general?.Choices ?? [];
+        var textAfter = NonBlank(specific?.TextAfter) ?? NonBlank(general?.TextAfter);
+
+        // A Dropdown whose list is missing or empty cannot offer anything to pick, so it is shown as a text box instead
+        // (the Data check says why) rather than leaving a required variable that nobody can ever fill in.
+        if (kind == VariableKind.Dropdown && choices.Count == 0)
+            kind = VariableKind.Text;
 
         return new VariableSpec(
             placed.Name,
@@ -169,7 +176,9 @@ public sealed class ArticleName
             description,
             kind,
             kind == VariableKind.Number ? units : [],
-            kind == VariableKind.Toggle ? yesText : null);
+            kind == VariableKind.Toggle ? yesText : null,
+            kind == VariableKind.Dropdown ? choices : [],
+            kind == VariableKind.Toggle ? null : textAfter);
     }
 
     private static string? NonBlank(string? text)
@@ -257,17 +266,28 @@ public enum VariableKind
     Number,
     /// <summary>A yes/no switch: Yes adds a fixed piece of text (such as "CUS") at the variable's place; No adds nothing.</summary>
     Toggle,
+    /// <summary>A drop-down of ready-made entries, taken from one of the lists on the Lists sheet.</summary>
+    Dropdown,
 }
 
 /// <summary>
-/// How one variable of one format behaves, after the Variables sheet has been applied: its kind (text, number or
-/// toggle), whether it must be filled in, the units or Yes-text that go with it, and the help text shown under its entry box.
+/// How one variable of one format behaves, after the Variables sheet has been applied: its kind (text, number,
+/// toggle or drop-down), whether it must be filled in, the units, Yes-text, choices or trailing text that go with it, and the help
+/// text shown under its entry box.
 /// </summary>
 public sealed class VariableSpec
 {
     private static readonly System.Text.RegularExpressions.Regex NumberPattern = new(@"^-?(\d+(\.\d+)?|\.\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    public VariableSpec(string name, bool isOptional, string? description = null, VariableKind kind = VariableKind.Text, IReadOnlyList<UnitOption>? units = null, string? yesText = null)
+    public VariableSpec(
+        string name,
+        bool isOptional,
+        string? description = null,
+        VariableKind kind = VariableKind.Text,
+        IReadOnlyList<UnitOption>? units = null,
+        string? yesText = null,
+        IReadOnlyList<string>? choices = null,
+        string? textAfter = null)
     {
         Name = name;
         IsOptional = isOptional;
@@ -275,6 +295,8 @@ public sealed class VariableSpec
         Kind = kind;
         Units = units ?? [];
         YesText = yesText ?? string.Empty;
+        Choices = choices ?? [];
+        TextAfter = textAfter ?? string.Empty;
     }
 
     public string Name { get; }
@@ -296,6 +318,18 @@ public sealed class VariableSpec
     /// <summary>For a toggle: the text added to the description when it is switched to Yes (for example "CUS").</summary>
     public string YesText { get; }
 
+    /// <summary>True for a drop-down of ready-made entries.</summary>
+    public bool IsDropdown => Kind == VariableKind.Dropdown;
+
+    /// <summary>For a drop-down: the entries the engineer can pick from, in list order.</summary>
+    public IReadOnlyList<string> Choices { get; }
+
+    /// <summary>
+    /// Text the app writes straight after this variable's value whenever the variable has one (for example "OD" after a measurement,
+    /// giving ".250 in OD"). Nothing is written while the variable is blank. Empty when not set.
+    /// </summary>
+    public string TextAfter { get; }
+
     /// <summary>A plain decimal: digits with an optional leading minus and an optional decimal part (<c>1.500</c>, <c>.175</c>, <c>-20</c>; not <c>1.</c>, <c>1,5</c> or <c>1.5 in</c>).</summary>
     public static bool IsValidNumber(string text) => NumberPattern.IsMatch(text);
 
@@ -306,11 +340,14 @@ public sealed class VariableSpec
 /// <param name="Name">The variable's name as used inside the brackets of a format, without any OPT. prefix.</param>
 /// <param name="Description">Help text for the entry box.</param>
 /// <param name="Required">True = must be filled in, false = optional, null = follow the format's [OPT. ...] notation.</param>
-/// <param name="Kind">The Type column: Text, Number or Toggle. Null = not set (inherit, else Text).</param>
+/// <param name="Kind">The Type column: Text, Number, Toggle or Dropdown. Null = not set (inherit, else Text).</param>
 /// <param name="Units">The units offered with a number, in order. Ignored unless the kind is Number.</param>
 /// <param name="Variant">Blank = applies to every variant; otherwise only the Articles row with this Variant label.</param>
 /// <param name="SourceRow">1-based row number on the Variables sheet, for messages.</param>
 /// <param name="YesText">For a Toggle: the text added to the description when it is Yes (the Text_If_Yes column).</param>
+/// <param name="ListName">For a Dropdown: the name of the list on the Lists sheet (the List column), as written.</param>
+/// <param name="Choices">For a Dropdown: the entries of that list, already looked up (empty when the list is missing or empty).</param>
+/// <param name="TextAfter">Text written right after the variable's value when it has one (the Text_After column).</param>
 public sealed record VariableDefinition(
     string Name,
     string? Description = null,
@@ -319,7 +356,10 @@ public sealed record VariableDefinition(
     IReadOnlyList<UnitOption>? Units = null,
     string Variant = "",
     int SourceRow = 0,
-    string? YesText = null);
+    string? YesText = null,
+    string? ListName = null,
+    IReadOnlyList<string>? Choices = null,
+    string? TextAfter = null);
 
 /// <summary>Everything read from the data workbook, plus anything suspicious found while reading it.</summary>
 public sealed class ArticleCatalog

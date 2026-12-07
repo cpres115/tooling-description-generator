@@ -1,9 +1,10 @@
 namespace DescriptionGenerator.Core;
 
 /// <summary>
-/// The "everything is upper case" rule for Art_Name_Compl. Descriptions are written in capitals, except for units that the
-/// app inserts itself (the "in" in <c>1.500 in</c>), so these helpers capitalize what a person types or what a format
-/// says, and leave a number's unit alone.
+/// The "everything is upper case" rule for Art_Name_Compl. What a person types is written in capitals. Text the workbook
+/// supplies (the fixed words of a format, a number's unit such as the "in" in <c>1.500 in</c>, a toggle's Text_If_Yes, the
+/// entries of a drop-down list, the Text_After label) is written exactly as it appears there, so the maintainer decides its
+/// case. These helpers capitalize what a person types and leave everything else alone.
 /// </summary>
 public static class TextCasing
 {

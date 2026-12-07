@@ -127,6 +127,210 @@ internal sealed class EllipsisLabel : Label
     }
 }
 
+/// <summary>
+/// A typical on/off switch: a pill-shaped track with a round knob that slides to the right (and turns navy) when on, with the
+/// current state written beside it. It can be clicked anywhere on the switch or its text, reached with Tab and flipped with Space.
+/// </summary>
+internal sealed class ToggleSwitch : Control
+{
+    private const TextFormatFlags TextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+
+    private bool _checked;
+    private bool _hover;
+    private bool _pressed;
+    private bool _spaceDown;
+    private string _offText = "No";
+    private string _onText = "Yes";
+
+    public ToggleSwitch()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.BaseBold;
+        BackColor = Theme.CardBackground;
+        AccessibleRole = AccessibleRole.CheckButton;
+    }
+
+    public event EventHandler? CheckedChanged;
+
+    public bool Checked
+    {
+        get => _checked;
+        set
+        {
+            if (_checked == value)
+                return;
+            _checked = value;
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>The text shown beside the switch while it is off.</summary>
+    public string OffText
+    {
+        get => _offText;
+        set { _offText = value; FitToText(); }
+    }
+
+    /// <summary>The text shown beside the switch while it is on.</summary>
+    public string OnText
+    {
+        get => _onText;
+        set { _onText = value; FitToText(); }
+    }
+
+    private int S(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+
+    private Rectangle TrackBounds => new(S(3), (Height - S(28)) / 2, S(52), S(28));
+
+    /// <summary>Sizes the control to the switch plus the longer of its two texts, so only the visible part reacts to clicks.</summary>
+    private void FitToText()
+    {
+        var widest = Math.Max(
+            TextRenderer.MeasureText(_onText, Font, new Size(int.MaxValue, int.MaxValue), TextFlags).Width,
+            TextRenderer.MeasureText(_offText, Font, new Size(int.MaxValue, int.MaxValue), TextFlags).Width);
+        Size = new Size(S(3) + S(52) + S(12) + widest + S(12), S(34));
+        Invalidate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        FitToText();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        FitToText();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        FitToText();
+    }
+
+    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Space or Keys.Enter || base.IsInputKey(keyData);
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        _pressed = true;
+        Focus();
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var wasPressed = _pressed;
+        _pressed = false;
+        Invalidate();
+        if (e.Button == MouseButtons.Left && wasPressed && ClientRectangle.Contains(e.Location))
+            Checked = !Checked;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space)
+        {
+            _spaceDown = true;
+            _pressed = true;
+            e.Handled = true;
+            Invalidate();
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space && _spaceDown)
+        {
+            _spaceDown = false;
+            _pressed = false;
+            e.Handled = true;
+            Checked = !Checked;
+            Invalidate();
+        }
+        base.OnKeyUp(e);
+    }
+
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { _spaceDown = false; _pressed = false; Invalidate(); base.OnLostFocus(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+        var track = TrackBounds;
+        var onColor = !Enabled ? Theme.BorderDisabled : _hover || _pressed ? Theme.NavyDark : Theme.Navy;
+        var offColor = !Enabled ? Theme.BorderDisabled : _hover || _pressed ? ColorTranslator.FromHtml("#7F868E") : Theme.TextDisabled;
+
+        using (var path = RoundedRectangle(track, track.Height / 2))
+        using (var fill = new SolidBrush(_checked ? onColor : offColor))
+            g.FillPath(fill, path);
+
+        // The knob: white, with a faint shadow so it reads as sitting on top of the track.
+        var margin = S(3);
+        var diameter = track.Height - 2 * margin;
+        var knobX = _checked ? track.Right - margin - diameter : track.Left + margin;
+        // Pressing stretches the knob a little towards the side it is moving to, as most switches do.
+        var stretch = _pressed ? S(3) : 0;
+        var knob = new Rectangle(_checked ? knobX - stretch : knobX, track.Top + margin, diameter + stretch, diameter);
+        using (var shadow = new SolidBrush(Color.FromArgb(50, 0, 0, 0)))
+            g.FillEllipse(shadow, knob.X, knob.Y + 1, knob.Width, knob.Height);
+        using (var white = new SolidBrush(Color.White))
+            g.FillEllipse(white, knob);
+
+        // A ring around the switch while it has the keyboard focus (so Tab shows where you are).
+        if (Focused && ShowFocusCues)
+        {
+            var ring = Rectangle.Inflate(track, S(3), S(3));
+            using var ringPath = RoundedRectangle(ring, ring.Height / 2);
+            using var pen = new Pen(Color.FromArgb(150, Theme.Navy), 2f);
+            g.DrawPath(pen, ringPath);
+        }
+
+        var textColor = !Enabled ? Theme.TextDisabled : _checked ? Theme.Navy : Theme.TextSecondary;
+        var textBounds = new Rectangle(track.Right + S(12), 0, Math.Max(10, Width - track.Right - S(12)), Height);
+        TextRenderer.DrawText(g, _checked ? _onText : _offText, Font, textBounds, textColor, TextFlags);
+    }
+
+    private static System.Drawing.Drawing2D.GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath();
+        var d = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new SwitchAccessibleObject(this);
+
+    private sealed class SwitchAccessibleObject(ToggleSwitch owner) : ControlAccessibleObject(owner)
+    {
+        public override AccessibleRole Role => AccessibleRole.CheckButton;
+        public override AccessibleStates State => base.State | (owner.Checked ? AccessibleStates.Checked : AccessibleStates.None);
+        public override string DefaultAction => "Toggle";
+        public override void DoDefaultAction() => owner.Checked = !owner.Checked;
+    }
+}
+
 /// <summary>Shared, brand-styled building blocks used by every view (same look as the Tooling Part Number Generator).</summary>
 internal static class UiKit
 {

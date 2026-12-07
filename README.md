@@ -84,8 +84,8 @@ middle of a description, so an engineer's work is not wiped.) You can leave the
 workbook open in Excel while engineers use the app; the app reads the last saved
 copy.
 
-The workbook has three sheets. The first one, **README**, repeats the rules below
-inside the file itself.
+The workbook has four sheets: **README** (repeats the rules below inside the file
+itself), **Articles**, **Variables** and **Lists**.
 
 ### Sheet `Articles` - one row per Article_Name (or per variant)
 
@@ -105,9 +105,11 @@ inside the file itself.
 | `Article_Name` | Must match the Articles sheet. |
 | `Variable` | The name as written inside the brackets of the format. Case is ignored. |
 | `Required` | A **Yes / No dropdown - the on/off switch for "required".** Yes = the engineer must fill it in before the description can be saved. No = optional: blank is dropped from the description. Change it any time. Left blank, the format's old `[OPT. X]` shorthand decides (see **Format notation**). |
-| `Type` | What kind of entry the variable is - a dropdown with three choices (see **Variable types** below): **Text** (a free-text box; also what a blank cell means), **Number** (a number box with a unit dropdown), or **Toggle** (a Yes / No button that adds a fixed word when it is Yes). |
+| `Type` | What kind of entry the variable is - a dropdown with four choices (see **Variable types** below): **Text** (a free-text box; also what a blank cell means), **Number** (a number box with a unit dropdown), **Toggle** (a Yes / No switch that adds a fixed word when it is Yes) or **Dropdown** (a list of ready-made entries). |
 | `Units` | Only used when `Type` is Number. The units offered in a dropdown beside the number box, separated by semicolons: `Inch (in); Millimeter (mm)`. The text in the last brackets is what is written after the number, so `1.500` + `Inch (in)` gives `1.500 in`; the first unit is selected by default and an engineer's choice is remembered while they work. Blank = a number with no unit. |
+| `List` | Only used when `Type` is Dropdown. The name of a list on the **Lists** sheet (see below). |
 | `Text_If_Yes` | Only used when `Type` is Toggle. The text added to the description when the engineer switches the toggle to Yes - for example `CUS`. Every toggle has its own, so a future toggle can add a different word. |
+| `Text_After` | Optional, for Text, Number and Dropdown variables. Text the app writes straight after the variable's value **whenever it has one**, so the engineer never has to type it - for example `OD` on a Number variable gives `.250 in OD`. Nothing is written while the variable is blank. Written exactly as it appears in the cell. |
 | `Description` | Help text shown under that variable's entry box. |
 | `Variant` | Optional, rarely needed. Blank = the row applies to every variant. To make one variant differ, add a second row for the same variable with that variant's label (exactly as on the Articles sheet) and fill in only the cells that differ; blank cells are inherited from the general row. The shipped example: `CABLE SHUTOFF` / `SHUTOFF DIAMETER` is required for STANDARD and MODIFIED but optional for CUSTOM. |
 
@@ -124,7 +126,8 @@ Set the `Type` cell of a Variables row to one of these:
 | --- | --- | --- |
 | `Text` (or blank) | A text box. | What was typed. |
 | `Number` | A number box (plain digits and an optional decimal point: `1.500`, `.175`) with a unit dropdown from `Units`. | The number, a space and the unit, e.g. `1.500 in`. |
-| `Toggle` | A flat Yes / No button, **No** by default (Space or a click switches it, and Enter moves on to the next box; when on it reads "Yes - adds CUS"). | Nothing for No; the `Text_If_Yes` text for Yes, in the position where `[NAME]` sits in the format. |
+| `Toggle` | An on/off switch - a pill-shaped track with a round knob that slides right and turns navy - with "No" beside it, or "Yes - adds CUS" when on. **No** by default; click it or press Space to flip it (Tab reaches it, Enter moves on to the next box). | Nothing for No; the `Text_If_Yes` text for Yes, in the position where `[NAME]` sits in the format. |
+| `Dropdown` | A drop-down of the entries on the list named in `List`. It starts on a prompt ("Select..." when required, "(none)" when optional) and only listed entries can be chosen. | The chosen entry, exactly as it is written on the list. |
 
 A **Toggle** is always optional - it needs no answer, because No is a complete
 answer - so its `Required` cell is ignored (the Data check says so if it is Yes).
@@ -133,15 +136,46 @@ In the shipped workbook the nine `CUSTOM` variables (`ADAPTOR`, `BASE`, `BRACKET
 `Text_If_Yes` = `CUS`, so switching them to Yes puts `CUS` into the description.
 To make another yes/no variable, set its `Type` to `Toggle` and type the text it
 should add in `Text_If_Yes` (the Data check warns if that cell is blank, because
-Yes would then add nothing). `Units` on a non-Number row and `Text_If_Yes` on a
-non-Toggle row are ignored and flagged by the Data check, as is an unrecognized
-`Type` (treated as Text).
+Yes would then add nothing). `Units` on a non-Number row, `Text_If_Yes` on a
+non-Toggle row, `List` on a non-Dropdown row and `Text_After` on a Toggle are
+ignored and flagged by the Data check, as is an unrecognized `Type` (treated as
+Text).
+
+### Sheet `Lists` - the entries of the Dropdown variables
+
+One list per **column**. The list's name is in the first filled-in row; the cells
+below it are its entries, one per cell, in the order the engineer sees them:
+
+| Bearing Type | Hand Tool Type |
+| --- | --- |
+| BALL | SCREWDRIVER |
+| MOUNTED | HAMMER |
+| ROLLER | PLIERS |
+| SLEEVE | |
+| LINEAR | |
+
+To use a list, set a variable's `Type` to Dropdown and type the list's name in its
+`List` cell (the `List` cell offers the names from the top of the Lists sheet; case
+and extra spaces do not matter). Several variables can share one list. To add a
+list use the next empty column; to add an entry type it in the next empty cell
+under the name. Blank cells are skipped, and an entry that is repeated is ignored
+(the Data check says so). If the name in `List` is missing, wrong, or the list has
+no entries, the variable is shown as an ordinary text box instead, so nobody is
+left unable to finish a description, and the Data check tells you why.
+
+The two lists supplied come from the original help text for `BEARING` / `TYPE` and
+`HAND TOOL` / `TYPE`. **No variable uses them yet**: both help texts end in "ETC.",
+and a dropdown offers only what is on its list, so whether those variables should
+be dropdowns is your call. To switch one on, set its `Type` to `Dropdown` and its
+`List` to `Bearing Type` (or `Hand Tool Type`).
 
 ### Format notation
 
 - `[TYPE]` - a variable. Whether it is required comes from its `Required` cell.
 - Anything outside brackets is **fixed text**, always included
-  (e.g. `[INTERFACE A] TO [INTERFACE B]` always contains the word `TO`).
+  (e.g. `[INTERFACE A] TO [INTERFACE B]` always contains the word `TO`). It is
+  written exactly as you type it in the format (see **Capital letters and
+  length**) - the shipped `BEARING` format uses a lowercase `x`: `[TYPE] [OD] x [ID] [OPT. MISC]`.
 - `[OPT. MISC]` - the original list's shorthand for "optional". It still works,
   but **only when that variable's `Required` cell is blank**; if `Required` says
   Yes or No, the column wins (and the Data check points out a format that says
@@ -160,7 +194,8 @@ silently lost:
 
 - **Add:** put `[NAME]` in the `Description_Format` where it should appear, and
   add a `NAME` row on the Variables sheet (set `Required` and `Type`, plus `Units`
-  for a Number or `Text_If_Yes` for a Toggle).
+  for a Number, `List` for a Dropdown, `Text_If_Yes` for a Toggle, and `Text_After`
+  if something should follow the value).
 - **Remove:** delete `[NAME]` from the format and delete its Variables row.
 - A Variables row that **no format places** is still offered, as an optional box
   at the **end** of the description (set `Required` to make it required), and the
@@ -183,8 +218,9 @@ differences described above.
 
 1. Add or edit its row on the **Articles** sheet.
 2. Add one **Variables** row for each `[variable]` in its format and set
-   `Required` and `Type` (plus `Units` for a Number, or `Text_If_Yes` for a
-   Toggle).
+   `Required` and `Type` (plus `Units` for a Number, `List` for a Dropdown,
+   `Text_If_Yes` for a Toggle, and `Text_After` if something should follow the
+   value).
 3. Set **Enabled**.
 4. Save.
 
@@ -219,18 +255,29 @@ fixed. Only the single-measurement variables were set up this way in the shipped
 workbook (see **About the shipped list**); compound ones such as `L x W x H` or
 `CABLE RANGE` stay free text.
 
+The units - and any label such as `OD` - are added by the app, so the engineer types
+only the number. `BEARING` shows how: its format is `[TYPE] [OD] x [ID] [OPT. MISC]`,
+`OD` and `ID` are Numbers with `Inch (in); Millimeter (mm)` and `Text_After` = `OD`
+/ `ID`, so typing `.250` and `.120` gives `BALL .250 in OD x .120 in ID`. Each
+measurement has its own unit dropdown (inches unless the engineer picks
+millimeters). Until a variable has a value its placeholder shows as just `[OD]`; the
+label appears together with the value, and a blank optional variable drops its label
+with it.
+
 ### Capital letters and length
 
-- **Everything is written in capitals**, whatever the engineer types: text boxes
-  turn what is typed into capitals as it goes, the fixed words of the format and a
-  toggle's `Text_If_Yes` are capitalized, and the preview, the clipboard and the
-  History all get the capitalized text. The one exception is the **unit the app
-  adds itself** after a Number, which keeps the case written in the `Units` column
-  (`1.500 in`, `10 mm`). Two consequences to be aware of: a unit typed by hand
-  into a free-text variable becomes a capital too (`300 X 200 MM`), and the Greek
-  letter `µ` is left as it is rather than being turned into `Μ`. In **Override
-  Text**, units that were seeded from the entry boxes stay as they were, and
-  anything the engineer types or pastes there is capitalized.
+- **What the engineer types is written in capitals**: text boxes turn what is
+  typed into capitals as it goes, and the preview, the clipboard and the History
+  all get the capitalized text. **Text that comes from the workbook is written
+  exactly as it appears there**, so the case is yours to decide: a number's unit
+  from the `Units` column (`1.500 in`), the fixed text of a format (the `x` in
+  `[OD] x [ID]`), a toggle's `Text_If_Yes`, the entries of a Dropdown list, and
+  `Text_After`. Everything shipped is already in capitals except the units and that
+  `x`. Two consequences to be aware of: a unit typed by hand into a free-text
+  variable becomes a capital too (`300 X 200 MM`), and the Greek letter `µ` is left
+  as it is rather than being turned into `Μ`. In **Override Text**, text that was
+  seeded from the entry boxes stays as it was, and anything the engineer types or
+  pastes there is capitalized.
 - **Length counter.** Beside the format line the app shows
   `Full string: N characters`, where the string is the **Article_Name + one space +
   the Art_Name_Compl as built so far** (blank optional variables, unfilled
@@ -335,8 +382,8 @@ cannot map to a description. Wording from the original list was carried over
 as-is, so the points below are still in the file for you to decide on.
 
 The Variables sheet's newer columns were filled in during conversion, and are
-yours to change (all are plain cells; `Required` is a Yes/No dropdown and `Type`
-a Text/Number/Toggle dropdown):
+yours to change (all are plain cells; `Required` is a Yes/No dropdown, `Type` a
+Text/Number/Toggle/Dropdown dropdown and `List` offers the names on the Lists sheet):
 
 - **`Required`** - set from the original `[OPT. ...]` marks, which were then
   removed from the formats. Every variable has an explicit Yes or No. One
@@ -356,6 +403,13 @@ a Text/Number/Toggle dropdown):
   examples first.
 - **`Type` = Toggle + `Text_If_Yes`** - the nine `CUSTOM` variables, each adding
   `CUS`. Every other variable is `Text`.
+- **`Text_After`** - `OD` on `BEARING` / `OD` and `ID` on `BEARING` / `ID`, with the
+  `BEARING` format changed from `[TYPE] [OD] [ID] [OPT. MISC]` to `[TYPE] [OD] x [ID]
+  [OPT. MISC]` so it reads `.250 in OD x .120 in ID`. `BEARING` also gained one
+  example, `BEARING BALL .250 in OD x .120 in ID` (BALL is from the original help
+  text for `TYPE`); it had none.
+- **`Lists`** - `Bearing Type` and `Hand Tool Type`, unused until you set a
+  variable's `Type` to Dropdown (see **Sheet `Lists`**).
 - **Examples text was left as written.** The `Examples` cells on the Articles sheet
   (and the example lines in the source list) still contain lowercase text such as
   `8.15 mm` or `300 x 200 mm`. The app shows them as written; descriptions it
@@ -392,17 +446,18 @@ has **not** been run on real Windows. What was done instead:
 
 - The app compiles with zero warnings/errors against the real WinForms reference
   assemblies.
-- The Core library has an xUnit suite (248 tests, all passing) covering the format
+- The Core library has an xUnit suite (289 tests, all passing) covering the format
   parser and renderer, the data-file loader and its Data check, the draft state
   (required/optional/variants/override, the Required toggle, number and unit
-  entry, the Yes/No toggles and their `Text_If_Yes`, the capitals rule and its
-  unit exception, the full-string length and the over-40 warning), the
+  entry, the Yes/No toggles and their `Text_If_Yes`, the Dropdown type and the
+  Lists sheet, `Text_After`, the capitals rule and which text it leaves alone, the
+  full-string length and the over-40 warning), the
   variable-sync rules (adding or removing a variable on either sheet),
   engineer-file handling, the history database and its saved-examples query, and
   tests that load the real shipped workbook and check that it is clean, that its
   Required, Type and units settings are as intended (every `CUSTOM` is a toggle
-  that adds `CUS`), and that a set of example descriptions from the original
-  sheet render exactly, in capitals.
+  that adds `CUS`, `BEARING` reads `.250 in OD x .120 in ID`), and that a set of
+  example descriptions from the original sheet render exactly, in capitals.
 - The published `dist/win-x64` build was run under Wine (a Windows compatibility
   layer, not genuine Windows) with a virtual display, and driven end to end with
   scripted mouse/keyboard input while screenshotting each step: dropdowns, the
@@ -451,6 +506,24 @@ has **not** been run on real Windows. What was done instead:
   Wine: a toggle's text reaching the clipboard (it is covered by the unit tests),
   choosing a unit other than the first, and the over-40 note clearing again as the
   text is shortened.
+- The fourth round of changes - `Text_After`, the Dropdown type and the new switch -
+  was checked under Wine as well. For the dropdown, a scratch copy of the workbook
+  had `BEARING` / `TYPE` and `HAND TOOL` / `TYPE` + `SUBTYPE` switched to Dropdown
+  (SUBTYPE borrowing the `Bearing Type` list; the shipped file uses none of this).
+  The required dropdown showed "Select..." and "Required - pick one", opened with
+  the mouse to show its five entries in list order, and was set with the arrow keys;
+  Enter moved on to the next box. On `BEARING`,
+  ROLLER with `.250` and `.120` typed into the two number boxes gave `ROLLER .250 in
+  OD x .120 in ID` in the preview, on the clipboard and in the History database
+  (`Full string: 38 characters`), with the `x` and the unit lowercase. On `HAND
+  TOOL` the optional dropdown showed "(none)", set `SCREWDRIVER MOUNTED` and cleared
+  back to `SCREWDRIVER`. On `ADAPTOR` the `CUSTOM` switch showed a grey track and "No",
+  flipped to a navy track and "Yes - adds CUS" with Space and with a mouse click
+  (adding and removing `CUS` in the preview), and Enter on it moved to MISC. Not
+  exercised by hand under Wine: picking an entry from the open list with the mouse,
+  choosing millimeters for a measurement (covered by the unit tests), a variant row
+  with its own list (also unit-tested), and the `List` cell's name suggestions in
+  Excel.
 - Not verified: behaviour on real Windows (fonts, High-DPI scaling, the system
   clipboard), opening the generated `.xlsx` in real Microsoft Excel (it was
   written with openpyxl and read back with ExcelDataReader, not opened in Excel).

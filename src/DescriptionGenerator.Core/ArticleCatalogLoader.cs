@@ -4,13 +4,15 @@ namespace DescriptionGenerator.Core;
 
 /// <summary>
 /// Loads the data workbook (<c>article_names.xlsx</c>): an "Articles" sheet (one row per Article_Name or
-/// variant) and a "Variables" sheet (one row per variable per Article_Name). Sheets are found by name and
-/// columns by header text, so the maintainer can reorder them or add their own sheets and columns.
+/// variant), a "Variables" sheet (one row per variable per Article_Name) and an optional "Lists" sheet (the entries of the
+/// drop-down variables, one list per column). Sheets are found by name and columns by header text, so the maintainer can
+/// reorder them or add their own sheets and columns.
 /// </summary>
 public static class ArticleCatalogLoader
 {
     private const string ArticlesSheet = "Articles";
     private const string VariablesSheet = "Variables";
+    private const string ListsSheet = "Lists";
 
     private static readonly Regex HeaderNoise = new(@"[\s_.\-]+", RegexOptions.Compiled);
 
@@ -40,15 +42,16 @@ public static class ArticleCatalogLoader
         var variablesTable = FindTable(sheets, VariablesSheet, path,
             required: [Column("ARTICLENAME", "Article_Name"), Column("VARIABLE", "Variable"), Column("DESCRIPTION", "Description")]);
 
+        var lists = ReadLists(sheets, issues);
         var groups = ReadArticleRows(articlesTable, issues);
-        var definitions = ReadVariableRows(variablesTable, groups.ToDictionary(g => g.Key, g => g.Value.Formats.Any(f => f.IsEnabled)), issues);
+        var definitions = ReadVariableRows(variablesTable, groups.ToDictionary(g => g.Key, g => g.Value.Formats.Any(f => f.IsEnabled)), lists, issues);
 
         var articles = new List<ArticleName>();
         foreach (var group in groups.Values)
         {
             definitions.TryGetValue(group.Key, out var rows);
             var article = new ArticleName(group.DisplayName, group.Formats, rows ?? []);
-            Validate(article, issues);
+            Validate(article, lists, issues);
             articles.Add(article);
         }
 
@@ -105,15 +108,64 @@ public static class ArticleCatalogLoader
         return groups;
     }
 
+    // ---- Lists sheet -------------------------------------------------------------------------------
+
+    private sealed record ChoiceList(string Name, IReadOnlyList<string> Items);
+
+    /// <summary>
+    /// Reads the optional Lists sheet: the first non-empty row holds the list names, one per column, and the cells below each
+    /// name are that list's entries (blank cells are skipped). The result is keyed by <see cref="DescriptionTemplate.KeyOf"/>.
+    /// </summary>
+    private static Dictionary<string, ChoiceList> ReadLists(Dictionary<string, List<string?[]>> sheets, List<string> issues)
+    {
+        var lists = new Dictionary<string, ChoiceList>();
+        if (!sheets.TryGetValue(ListsSheet, out var rows))
+            return lists;
+
+        var headerRow = rows.FindIndex(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
+        if (headerRow < 0)
+            return lists;
+
+        var header = rows[headerRow];
+        for (var c = 0; c < header.Length; c++)
+        {
+            var name = DescriptionTemplate.Clean(header[c]);
+            if (name.Length == 0)
+                continue;
+
+            var key = DescriptionTemplate.KeyOf(name);
+            var items = new List<string>();
+            for (var r = headerRow + 1; r < rows.Count; r++)
+            {
+                if (c >= rows[r].Length)
+                    continue;
+                var item = DescriptionTemplate.Clean(rows[r][c]);
+                if (item.Length == 0)
+                    continue;
+                if (items.Any(existing => string.Equals(existing, item, StringComparison.OrdinalIgnoreCase)))
+                    issues.Add($"Lists sheet, list \"{name}\": \"{item}\" is entered more than once; the repeat is ignored.");
+                else
+                    items.Add(item);
+            }
+
+            if (lists.ContainsKey(key))
+                issues.Add($"Lists sheet: there are two lists called \"{name}\"; only the first one is used.");
+            else
+                lists[key] = new ChoiceList(name, items);
+        }
+        return lists;
+    }
+
     // ---- Variables sheet ---------------------------------------------------------------------------
 
     /// <summary>
     /// Reads the Variables sheet. Besides Article_Name, Variable and Description it understands the optional columns
-    /// Required, Type (Text / Number / Toggle), Units, Text_If_Yes and Variant; a column that is missing or a cell that is
-    /// blank simply means "not set". The older Number_Required column is still understood when Type is blank.
-    /// Problems in rows that belong to a Disabled article are not reported (those articles may be unfinished).
+    /// Required, Type (Text / Number / Toggle / Dropdown), Units, List, Text_If_Yes, Text_After and Variant; a column that is
+    /// missing or a cell that is blank simply means "not set". The older Number_Required column is still understood when
+    /// Type is blank. Problems in rows that belong to a Disabled article are not reported (those articles may be unfinished).
     /// </summary>
-    private static Dictionary<string, List<VariableDefinition>> ReadVariableRows(Table table, Dictionary<string, bool> articleEnabled, List<string> issues)
+    private static Dictionary<string, List<VariableDefinition>> ReadVariableRows(
+        Table table, Dictionary<string, bool> articleEnabled, Dictionary<string, ChoiceList> lists, List<string> issues)
     {
         var result = new Dictionary<string, List<VariableDefinition>>();
         var seen = new HashSet<string>();
@@ -160,6 +212,13 @@ public static class ArticleCatalogLoader
                 Report($"in Units, {problem}.");
 
             var yesText = DescriptionTemplate.Clean(table.Get(row, "TEXTIFYES", "YESTEXT", "TOGGLETEXT", "TEXTWHENYES", "ADDSTEXT", "TEXTIFON"));
+            var textAfter = DescriptionTemplate.Clean(table.Get(row, "TEXTAFTER", "SUFFIX", "TEXTAFTERVALUE"));
+
+            // The List column names a list on the Lists sheet; an unknown name leaves no choices (the Data check says so).
+            var listName = DescriptionTemplate.Clean(table.Get(row, "LIST", "LISTNAME", "DROPDOWNLIST", "DROPDOWN"));
+            IReadOnlyList<string>? choices = null;
+            if (listName.Length > 0)
+                choices = lists.TryGetValue(DescriptionTemplate.KeyOf(listName), out var found) ? found.Items : [];
 
             // The same variable twice (for the same variant) is a copy-paste slip; the first row wins.
             if (!seen.Add($"{articleKey}\u0001{DescriptionTemplate.KeyOf(variable)}\u0001{DescriptionTemplate.KeyOf(variant)}"))
@@ -178,7 +237,10 @@ public static class ArticleCatalogLoader
                 Units: units,
                 Variant: variant,
                 SourceRow: rowNumber,
-                YesText: yesText.Length > 0 ? yesText : null));
+                YesText: yesText.Length > 0 ? yesText : null,
+                ListName: listName.Length > 0 ? listName : null,
+                Choices: choices,
+                TextAfter: textAfter.Length > 0 ? textAfter : null));
         }
         return result;
     }
@@ -197,7 +259,7 @@ public static class ArticleCatalogLoader
             var parsed = ParseKind(typeText);
             if (parsed is not null)
                 return parsed;
-            problem = $"the Type \"{DescriptionTemplate.Clean(typeText)}\" was not recognized, so it is treated as Text. Use Text, Number or Toggle.";
+            problem = $"the Type \"{DescriptionTemplate.Clean(typeText)}\" was not recognized, so it is treated as Text. Use Text, Number, Toggle or Dropdown.";
             return VariableKind.Text;
         }
 
@@ -207,7 +269,10 @@ public static class ArticleCatalogLoader
         return legacy == true ? VariableKind.Number : null;
     }
 
-    /// <summary>Reads a Type cell: Text/String(s)/Free text, Number/Float/With Units, Toggle/Yes-No/Checkbox/Switch. Null when it is none of those.</summary>
+    /// <summary>
+    /// Reads a Type cell: Text/String(s)/Free text, Number/Float/With Units, Toggle/Yes-No/Checkbox/Switch,
+    /// Dropdown/Drop-down List/Pick list/Choice. Null when it is none of those.
+    /// </summary>
     internal static VariableKind? ParseKind(string? text)
     {
         var key = HeaderKey(text);
@@ -216,13 +281,14 @@ public static class ArticleCatalogLoader
             "TEXT" or "STRING" or "STRINGS" or "FREETEXT" or "TEXTS" => VariableKind.Text,
             "NUMBER" or "NUMBERS" or "NUMERIC" or "FLOAT" or "DECIMAL" or "WITHUNITS" or "UNITS" or "NUMBERWITHUNITS" or "NUMBERUNITS" or "MEASUREMENT" => VariableKind.Number,
             "TOGGLE" or "TOGGLES" or "YESNO" or "YES/NO" or "CHECKBOX" or "SWITCH" or "BOOLEAN" or "BOOL" => VariableKind.Toggle,
+            "DROPDOWN" or "DROPDOWNS" or "DROPDOWNLIST" or "LIST" or "PICKLIST" or "CHOICE" or "CHOICES" or "SELECT" or "COMBOBOX" => VariableKind.Dropdown,
             _ => null,
         };
     }
 
     // ---- Data check (only for Enabled rows: disabled rows are allowed to be unfinished) --------------
 
-    private static void Validate(ArticleName article, List<string> issues)
+    private static void Validate(ArticleName article, Dictionary<string, ChoiceList> lists, List<string> issues)
     {
         var enabled = article.EnabledFormats;
         if (enabled.Count == 0)
@@ -278,6 +344,29 @@ public static class ArticleCatalogLoader
                 issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): the Type is Toggle but Text_If_Yes is blank, so switching it to Yes would add nothing.");
             if (definition.Required == true && effective == VariableKind.Toggle)
                 issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): Required is Yes on a Toggle, which is ignored - a toggle is always optional (No simply adds nothing).");
+            if (!string.IsNullOrWhiteSpace(definition.TextAfter) && effective == VariableKind.Toggle)
+                issues.Add($"Variables row {definition.SourceRow} ({article.Name} / {definition.Name}): Text_After is filled in on a Toggle, which is ignored - a toggle adds its Text_If_Yes instead.");
+
+            var where = $"Variables row {definition.SourceRow} ({article.Name} / {definition.Name})";
+            if (!string.IsNullOrWhiteSpace(definition.ListName) && effective != VariableKind.Dropdown)
+                issues.Add($"{where}: List is filled in but the Type is not Dropdown, so the list is ignored.");
+            if (effective == VariableKind.Dropdown)
+            {
+                if (string.IsNullOrWhiteSpace(definition.ListName))
+                {
+                    if (definition.Variant.Length == 0)
+                        issues.Add($"{where}: the Type is Dropdown but List is blank, so it is shown as a text box. Put the name of a list from the Lists sheet in List.");
+                }
+                else if (!lists.ContainsKey(DescriptionTemplate.KeyOf(definition.ListName)))
+                {
+                    var known = lists.Count == 0 ? "The workbook has no Lists sheet with lists on it." : $"Lists found: {string.Join(", ", lists.Values.Select(l => l.Name))}.";
+                    issues.Add($"{where}: the list \"{definition.ListName}\" was not found on the Lists sheet, so it is shown as a text box. {known}");
+                }
+                else if (definition.Choices is not { Count: > 0 })
+                {
+                    issues.Add($"{where}: the list \"{definition.ListName}\" on the Lists sheet has no entries, so it is shown as a text box.");
+                }
+            }
         }
 
         // A row for one variant that names a variable that variant's format does not use has no effect.

@@ -668,10 +668,12 @@ internal sealed class GenerateView : Panel
         };
         var tag = new Label
         {
-            Text = variable.IsToggle ? "Yes / No" : (variable.IsOptional ? "Optional" : "Required") + (variable.IsNumeric ? " - number" : string.Empty),
+            Text = variable.IsToggle
+                ? "Yes / No"
+                : (variable.IsOptional ? "Optional" : "Required") + (variable.IsNumeric ? " - number" : variable.IsDropdown ? " - pick one" : string.Empty),
             Dock = DockStyle.Right,
             AutoSize = false,
-            Width = UiKit.Px(this, variable.IsNumeric ? 150 : 80),
+            Width = UiKit.Px(this, variable.IsNumeric || variable.IsDropdown ? 150 : 80),
             TextAlign = ContentAlignment.MiddleRight,
             Font = Theme.SmallBold,
             ForeColor = variable.IsOptional ? Theme.TextSecondary : Theme.BrandRed,
@@ -698,11 +700,12 @@ internal sealed class GenerateView : Panel
         }
         RefreshNote();
 
-        // A Yes/No variable is a toggle button instead of a box (Dock=Top stacks in reverse add order: note, entry, header).
-        if (variable.IsToggle)
+        // A Yes/No variable is an on/off switch and a Dropdown variable a list of ready-made entries, instead of a text box
+        // (Dock=Top stacks in reverse add order: note, entry, header).
+        if (variable.IsToggle || variable.IsDropdown)
         {
             row.Controls.Add(note);
-            row.Controls.Add(CreateToggleEntry(variable));
+            row.Controls.Add(variable.IsToggle ? CreateToggleEntry(variable) : CreateDropdownEntry(variable, RefreshNote));
             row.Controls.Add(header);
             return row;
         }
@@ -794,42 +797,22 @@ internal sealed class GenerateView : Panel
     }
 
     /// <summary>
-    /// A toggle variable's entry: one button that flips between "No" and "Yes - adds CUS". Space (or a click) flips it,
-    /// Enter moves on like in the entry boxes.
+    /// A toggle variable's entry: an on/off switch that reads "No" or "Yes - adds CUS". A click or Space flips it, and Enter
+    /// moves on like in the entry boxes.
     /// </summary>
     private Control CreateToggleEntry(VariableSpec variable)
     {
-        var yesLabel = variable.YesText.Length > 0 ? $"Yes - adds {TextCasing.ToUpper(variable.YesText)}" : "Yes";
-        var toggle = new CheckBox
+        var toggle = new ToggleSwitch
         {
-            Appearance = Appearance.Button,
-            FlatStyle = FlatStyle.Flat,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = Theme.BaseBold,
-            Cursor = Cursors.Hand,
-            Dock = DockStyle.Left,
-            Width = UiKit.Px(this, 270),
-            UseVisualStyleBackColor = false,
+            OffText = "No",
+            OnText = variable.YesText.Length > 0 ? $"Yes - adds {variable.YesText}" : "Yes",
             Checked = _draft!.GetToggle(variable.Name),
+            Location = new Point(0, UiKit.Px(this, 3)),
+            AccessibleName = variable.Name,
             TabIndex = 0,
         };
-        toggle.FlatAppearance.BorderSize = 2;
-        toggle.FlatAppearance.BorderColor = Theme.Navy;
-        toggle.FlatAppearance.MouseOverBackColor = Theme.NavyTint;
-        toggle.FlatAppearance.CheckedBackColor = Theme.Navy;
-
-        void ShowState()
-        {
-            toggle.Text = toggle.Checked ? yesLabel : "No";
-            toggle.BackColor = toggle.Checked ? Theme.Navy : Theme.CardBackground;
-            toggle.ForeColor = toggle.Checked ? Color.White : Theme.Navy;
-            toggle.FlatAppearance.MouseOverBackColor = toggle.Checked ? Theme.NavyDark : Theme.NavyTint;
-        }
-        ShowState();
-
         toggle.CheckedChanged += (_, _) =>
         {
-            ShowState();
             if (_suppressEvents || _draft is null)
                 return;
             _draft.SetToggle(variable.Name, toggle.Checked);
@@ -847,6 +830,49 @@ internal sealed class GenerateView : Panel
         var holder = new Panel { Dock = DockStyle.Top, Height = UiKit.Px(this, 40) };
         holder.Controls.Add(toggle);
         return holder;
+    }
+
+    /// <summary>
+    /// A Dropdown variable's entry: a list of the entries from the Lists sheet. The first line is a prompt ("Select..." for a
+    /// required variable, "(none)" for an optional one): it is what an unpicked variable shows, adds nothing to the
+    /// description, and lets an optional pick be cleared again. Only listed entries can be chosen.
+    /// </summary>
+    private Control CreateDropdownEntry(VariableSpec variable, Action refreshNote)
+    {
+        var combo = UiKit.CreateStyledCombo();
+        combo.Items.Add(variable.IsOptional ? "(none)" : "Select...");
+        foreach (var choice in variable.Choices)
+            combo.Items.Add(choice);
+
+        var current = DescriptionTemplate.Clean(_draft!.GetValue(variable.Name));
+        var picked = variable.Choices.FirstOrDefault(c => string.Equals(DescriptionTemplate.Clean(c), current, StringComparison.OrdinalIgnoreCase));
+        combo.SelectedIndex = current.Length == 0 || picked is null ? 0 : combo.Items.IndexOf(picked);
+
+        combo.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suppressEvents || _draft is null)
+                return;
+            _draft.SetValue(variable.Name, combo.SelectedIndex > 0 ? combo.SelectedItem as string : string.Empty);
+            refreshNote();
+            UpdatePreview();
+        };
+        combo.KeyDown += (_, e) =>
+        {
+            // Enter on an open list just closes it; on a closed one it moves on like in the other entry boxes.
+            if (e.KeyCode != Keys.Enter || combo.DroppedDown)
+                return;
+            e.SuppressKeyPress = true;
+            FocusNextInput(combo);
+        };
+        _variableInputs.Add(combo);
+        combo.TabIndex = 0;
+
+        var field = UiKit.CreateFieldBox(combo);
+        field.Dock = DockStyle.Top;
+        field.Height = UiKit.Px(this, 40);
+        field.Padding = new Padding(10, UiKit.Px(this, 5), 10, UiKit.Px(this, 5));
+        field.TabIndex = 0;
+        return field;
     }
 
     /// <summary>
